@@ -369,14 +369,28 @@ void Build(uint32_t fps, double frame_ms) {
   };
   auto language = [&] {
     // The console language (XGetLanguage): the game's text and menus. Read when the game starts.
+    // No Simplified Chinese (XLanguage 10): the 2013 Xbox 360 release had no Simplified Chinese,
+    // it only arrived with the 2017 eighth-generation PC version's online Doomsday Heist update.
+    // The menu index therefore skips XLanguage 10 (the entries are not contiguous with the enum).
+    static const int kLanguageCodes[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12};
     static const char* kLanguages[] = {"English", "Japanese", "German", "French", "Spanish", "Italian", "Korean",
-                                       "Chinese (Traditional)", "Portuguese", "Chinese (Simplified)", "Polish",
-                                       "Russian"};
+                                       "Chinese (Traditional)", "Portuguese", "Polish", "Russian"};
+    static_assert(std::size(kLanguageCodes) == std::size(kLanguages), "language list mismatch");
+    static constexpr int kLanguageCount = int(std::size(kLanguages));
     static const int started = std::atoi(rex::cvar::GetFlagByName("user_language").c_str());
     const int now = std::atoi(rex::cvar::GetFlagByName("user_language").c_str());
-    int choice = now >= 1 && now <= 12 ? now - 1 : 0;
-    if (ImGui::Combo(wide("Language", 260.0f), &choice, kLanguages, 12)) {
-      rex::cvar::SetFlagByName("user_language", std::to_string(choice + 1));
+    int choice = 0;
+    bool known = false;
+    for (int i = 0; i < kLanguageCount; ++i)
+      if (kLanguageCodes[i] == now) choice = i, known = true;
+    // A settings file saved before this option was removed may still say Simplified Chinese (10).
+    // The game cannot run it from this list, so fall back to English and ask for a restart.
+    if (!known) {
+      rex::cvar::SetFlagByName("user_language", "1");
+      changed = true;
+    }
+    if (ImGui::Combo(wide("Language", 260.0f), &choice, kLanguages, kLanguageCount)) {
+      rex::cvar::SetFlagByName("user_language", std::to_string(kLanguageCodes[choice]));
       changed = true;
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Text and menus (speech stays English). Applied at the next start.");
