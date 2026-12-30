@@ -283,7 +283,7 @@ REX_HOOK_RAW(sub_82CE9CA8) {
   int request = rex::input::mnk::TakeWeaponRequest();
   if (!request && now < g_next_check) return;
   if (g_busy.exchange(true)) return;
-  g_next_check = now + std::chrono::milliseconds(30);
+  g_next_check = now + std::chrono::milliseconds(16);
   const uint32_t ped = Load32(base, Load32(base, call));
   static bool logged = false;
   if (!logged) {
