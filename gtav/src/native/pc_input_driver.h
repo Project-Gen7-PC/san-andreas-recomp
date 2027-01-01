@@ -43,6 +43,8 @@ enum class PadOutput : int {
   kWeaponSmg, kWeaponRifle, kWeaponSniper,
   kSwitchMichael, kSwitchFranklin, kSwitchTrevor,
   kVehicleWeaponNext, kAircraftWeaponNext, kScrollUp, kScrollDown,
+  kBicyclePedal,        // hold: the pad's A (steady pedalling); the driver turns it into A taps for sprint
+  kBicycleSprintToggle, // CapsLock: toggles fast pedalling (A taps)
   kCount
 };
 
