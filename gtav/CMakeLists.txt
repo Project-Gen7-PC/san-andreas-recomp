@@ -86,6 +86,7 @@ set(GTAV_SOURCES
     src/native/write_watch.cpp
     src/native/shader_compiler.cpp
     src/native/touch_controls.cpp
+    src/native/pc_input_driver.cpp
 )
 
 if(WIN32)

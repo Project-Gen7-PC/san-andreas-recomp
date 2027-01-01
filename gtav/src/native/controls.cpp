@@ -2,17 +2,18 @@
 //
 // Keyboard/mouse: every action GTA V on PC lists in Settings > Keyboard/Mouse, with its PC default
 // keys (primary, secondary), grouped by the context it applies in. A binding drives the pad
-// control of the same game action (the console version reads only the pad); see the SDK's mnk
-// driver (SetContextBindings) and pc_controls.cpp (which context is active).
+// control of the same game action (the console version reads only the pad); see the shell's own
+// PC input driver (pc_input_driver.h, SetContextBindings) and pc_controls.cpp (which context is
+// active). The mapping is entirely in the shell, not in the SDK.
 // Mouse: the PC options (invert, per-context sensitivity).
 // Controller: every button and trigger can be given another one's function.
 
 #include "controls.h"
 
 #include "paths.h"
+#include "pc_input_driver.h"
 
 #include <imgui.h>
-#include <rex/input/mnk/mnk_input_driver.h>
 #include <rex/input/pad_remap.h>
 #include <rex/logging.h>
 
@@ -30,8 +31,8 @@
 namespace gtav::native::controls {
 namespace {
 
-using rex::input::mnk::InputContext;
-using O = rex::input::mnk::PadOutput;
+using gtav::native::pc::InputContext;
+using O = gtav::native::pc::PadOutput;
 
 enum Table { kFoot = 0, kVehicle = 1, kBicycle = 3, kAircraft = 4, kSub = 6, kParachute = 7, kMenu = 8, kShared = 9 };
 
@@ -99,13 +100,14 @@ const Action kActions[] = {
     {kVehicle, "lean_forward", "Lean Forward", O::kLSUp, "Shift"},
     {kVehicle, "lean_back", "Lean Back", O::kLSDown, "Control"},
     {kVehicle, "handbrake", "Handbrake", O::kRB, "Space"},
-    {kVehicle, "attack", "Vehicle Attack", O::kRB, "LMB"},
+    {kVehicle, "attack", "Vehicle Attack", O::kLB, "LMB"},
     {kVehicle, "aim", "Vehicle Aim", O::kLB, "RMB"},
+    {kVehicle, "aim_fire", "Aim Drive-by Weapon (fire)", O::kRB, "RMB"},
     {kVehicle, "duck", "Duck", O::kA, "X"},
     {kVehicle, "exit", "Exit Vehicle", O::kY, "F"},
-    {kVehicle, "horn", "Horn", O::kL3, "E"},
+    {kVehicle, "horn", "Horn", O::kL3, "G"},
     {kVehicle, "headlight", "Headlights", O::kDRight, "H"},
-    {kVehicle, "radio_wheel", "Radio Station Wheel", O::kDLeft, "Q"},
+    {kVehicle, "radio_wheel", "Radio Station Wheel", O::kDLeft, "Period,Comma"},
     {kVehicle, "cinematic", "Cinematic Camera", O::kB, "R"},
     {kVehicle, "next_weapon", "Next Vehicle Weapon", O::kVehicleWeaponNext, "WheelUp"},
     {kVehicle, "special", "Special Ability", O::kBothSticks, "CapsLock"},
@@ -131,12 +133,13 @@ const Action kActions[] = {
     {kAircraft, "roll_right", "Roll Right", O::kLSRight, "Numpad6"},
     {kAircraft, "pitch_down", "Pitch Down", O::kLSUp, "Numpad8"},
     {kAircraft, "pitch_up", "Pitch Up", O::kLSDown, "Numpad5"},
-    {kAircraft, "attack", "Fly Attack", O::kA, "RMB"},
+    {kAircraft, "attack", "Fly Attack", O::kA, "LMB"},
     {kAircraft, "landing_gear", "Landing Gear", O::kL3, "G"},
+    {kAircraft, "lights", "Aircraft Lights", O::kDRight, "H"},
     {kAircraft, "vtol", "Vertical Flight Mode / Bomb Bay", O::kDRight, "E"},
     {kAircraft, "duck", "Duck", O::kA, "X"},
     {kAircraft, "exit", "Exit Vehicle", O::kY, "F"},
-    {kAircraft, "attack_camera", "Weapon Camera", O::kR3, "Insert"},
+    {kAircraft, "attack_camera", "Weapon Camera", O::kL3, "Insert"},
     {kAircraft, "target_left", "Select Target Left", O::kLB, "Numpad7"},
     {kAircraft, "target_right", "Select Target Right", O::kRB, "Numpad9"},
     {kAircraft, "cinematic", "Cinematic Camera", O::kB, "R"},
@@ -160,7 +163,9 @@ const Action kActions[] = {
     {kParachute, "pitch_up", "Pitch Up", O::kLSDown, "S"},
     {kParachute, "turn_left", "Turn Left", O::kLSLeft, "A"},
     {kParachute, "turn_right", "Turn Right", O::kLSRight, "D"},
-    {kParachute, "deploy", "Deploy / Detach Parachute", O::kY, "F,LMB"},
+    {kParachute, "deploy", "Deploy Parachute", O::kA, "LMB"},
+    {kParachute, "detach", "Detach Parachute", O::kY, "F"},
+    {kParachute, "aim", "Aim Weapon", O::kLT, "RMB"},
     {kParachute, "brake_left", "Brake Left", O::kLB, "Q"},
     {kParachute, "brake_right", "Brake Right", O::kRB, "E"},
     {kParachute, "smoke", "Parachute Smoke", O::kA, "X"},
@@ -239,17 +244,18 @@ void Apply() {  // g_mutex held
     if (!g_keys[i].empty()) tables[kActions[i].table].push_back({g_keys[i], kActions[i].out});
   for (int t = 0; t < 10; ++t) {
     if (t == 2 || t == 5) continue;  // motorbike and boat use the vehicle bindings
-    rex::input::mnk::SetContextBindings(t, tables[t]);
+    gtav::native::pc::SetContextBindings(t, tables[t]);
   }
-  rex::input::mnk::SetContextBindings(2, tables[kVehicle]);
-  rex::input::mnk::SetContextBindings(5, tables[kVehicle]);
+  gtav::native::pc::SetContextBindings(2, tables[kVehicle]);
+  gtav::native::pc::SetContextBindings(5, tables[kVehicle]);
   using C = InputContext;
-  rex::input::mnk::SetMouseOptions(C::kOnFoot, g_mouse.foot, g_mouse.invert);
-  rex::input::mnk::SetMouseOptions(C::kParachute, g_mouse.foot, g_mouse.invert);
-  for (C c : {C::kCar, C::kBike, C::kBicycle, C::kBoat}) rex::input::mnk::SetMouseOptions(c, g_mouse.driving, g_mouse.invert);
-  rex::input::mnk::SetMouseOptions(C::kAircraft, g_mouse.flying, g_mouse.invert_flight);
-  rex::input::mnk::SetMouseOptions(C::kSub, g_mouse.sub, g_mouse.invert_sub);
-  rex::input::mnk::SetMouseOptions(C::kFrontend, 1.0f, false);
+  gtav::native::pc::SetMouseOptions(C::kOnFoot, g_mouse.foot, g_mouse.invert);
+  gtav::native::pc::SetMouseOptions(C::kParachute, g_mouse.foot, g_mouse.invert);
+  for (C c : {C::kCar, C::kBike, C::kBicycle, C::kBoat})
+    gtav::native::pc::SetMouseOptions(c, g_mouse.driving, g_mouse.invert);
+  gtav::native::pc::SetMouseOptions(C::kAircraft, g_mouse.flying, g_mouse.invert_flight);
+  gtav::native::pc::SetMouseOptions(C::kSub, g_mouse.sub, g_mouse.invert_sub);
+  gtav::native::pc::SetMouseOptions(C::kFrontend, 1.0f, false);
   rex::input::SetPadRemap(g_pad);
 }
 

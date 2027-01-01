@@ -1,9 +1,9 @@
 // gtav - keyboard and mouse like GTA V on PC (issue #2).
 //
-// The SDK's keyboard/mouse driver (mnk_pc_layout) maps every PC key to the pad button of the same
-// game action, per context: on foot, car/motorbike/boat, bicycle, aircraft, submarine, parachute,
-// pause menu. This file tells it the context and carries out the PC actions the console pad has no
-// button for: the mouse wheel and 1-9 select weapons (PC: SELECT_NEXT/PREV_WEAPON and
+// The shell's own keyboard/mouse driver (pc_input_driver.h) maps every PC key to the pad button of
+// the same game action, per context: on foot, car/motorbike/boat, bicycle, aircraft, submarine,
+// parachute, pause menu. This file tells it the context and carries out the PC actions the console
+// pad has no button for: the mouse wheel and 1-9 select weapons (PC: SELECT_NEXT/PREV_WEAPON and
 // SELECT_WEAPON_<category>).
 //
 // Both run inside the game's own script thread: PLAYER_PED_ID's handler (scripts call it many times
@@ -17,12 +17,12 @@
 
 #include <rex/cvar.h>
 #include <rex/hook.h>
-#include <rex/input/mnk/mnk_input_driver.h>
 #include <rex/logging.h>
 #include <rex/ppc/func.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
 
+#include "native/pc_input_driver.h"
 #include "native/safe_read.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -102,7 +102,7 @@ bool g_drive_here = false;
 float g_drive_pos[4] = {};  // x, y, z, heading of the car
 constexpr float kDriveX = -1336.0f, kDriveY = -3044.0f, kDriveZ = 13.9f, kDriveHeading = 150.0f;
 
-using rex::input::mnk::InputContext;
+using gtav::native::pc::InputContext;
 
 constexpr uint32_t Joaat(std::string_view s) {
   uint32_t h = 0;
@@ -269,7 +269,7 @@ void Select(PPCContext& ctx, uint8_t* base, uint32_t ped, int request) {
         if (w == current) at = n;
         if (w == current || Has(ctx, base, ped, w)) owned[n++] = w;
       }
-    if (n > 1) pick = owned[(at + (request == rex::input::mnk::kWeaponNext ? 1 : n - 1)) % n];
+    if (n > 1) pick = owned[(at + (request == gtav::native::pc::kWeaponNext ? 1 : n - 1)) % n];
   }
   if (pick && pick != current) Call(ctx, base, sub_82D5BFD0, {ped, pick, 0});
 }
@@ -280,7 +280,7 @@ REX_HOOK_RAW(sub_82CE9CA8) {
   const uint32_t call = ctx.r3.u32;
   __imp__sub_82CE9CA8(ctx, base);
   const auto now = std::chrono::steady_clock::now();
-  int request = rex::input::mnk::TakeWeaponRequest();
+  int request = gtav::native::pc::TakeWeaponRequest();
   if (!request && now < g_next_check) return;
   if (g_busy.exchange(true)) return;
   g_next_check = now + std::chrono::milliseconds(16);
@@ -294,7 +294,7 @@ REX_HOOK_RAW(sub_82CE9CA8) {
     const InputContext context = Classify(ctx, base, ped);
     if (context != g_context) {
       g_context = context;
-      rex::input::mnk::SetInputContext(context);
+      gtav::native::pc::SetInputContext(context);
       static const char* kNames[] = {"on foot", "car", "motorbike", "bicycle", "aircraft",
                                      "boat",    "submarine", "parachute", "pause menu"};
       REXLOG_INFO("[controls] {} layout", kNames[int(context)]);
@@ -610,8 +610,8 @@ REX_HOOK_RAW(sub_82CE9CA8) {
         }
       }
     }
-    for (; request; request = rex::input::mnk::TakeWeaponRequest())
-      if (context == InputContext::kOnFoot && request <= rex::input::mnk::kWeaponPrevious) Select(ctx, base, ped, request);
+    for (; request; request = gtav::native::pc::TakeWeaponRequest())
+      if (context == InputContext::kOnFoot && request <= gtav::native::pc::kWeaponPrevious) Select(ctx, base, ped, request);
   }
   g_busy = false;
 }
@@ -674,7 +674,7 @@ void StartVehicleContextPoll() {
       const bool paused = a || b;
       if (paused != last) {
         last = paused;
-        rex::input::mnk::SetFrontendActive(paused);
+        gtav::native::pc::SetFrontendActive(paused);
         REXLOG_INFO("[controls] {} layout", paused ? "pause menu" : "gameplay");
       }
     }

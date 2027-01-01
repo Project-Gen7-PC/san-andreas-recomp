@@ -23,7 +23,6 @@
 #endif
 
 #include <rex/cvar.h>
-#include <rex/input/mnk/mnk_input_driver.h>
 #include <rex/ui/keybinds.h>
 #ifndef _WIN32
 #include <rex/ui/sdl_virtual_key.h>
@@ -49,6 +48,7 @@
 #include <thread>
 
 #include "thread_name.h"
+#include "pc_input_driver.h"
 #include <vector>
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
@@ -395,8 +395,8 @@ class Renderer {
       menu::ToggleFullscreen();
       return 0;
     }
-    // Keyboard and mouse for the game (--mnk_mode): the SDK's driver is fed directly, as this
-    // Win32 window is not one of its windows (SDL forwards on Linux/macOS, see ForwardToSdk).
+    // Keyboard and mouse for the game (--mnk_mode): the shell's PC input driver is fed directly, as
+    // this Win32 window is not one of its windows (SDL forwards on Linux/macOS, see ForwardToSdk).
     if (MnkMode()) {
       switch (msg) {
         case WM_KEYDOWN:
@@ -408,7 +408,7 @@ class Renderer {
           if (wp == VK_ESCAPE && down && !repeat) win_esc_was_menu_ = menu::IsOpen();
           const bool menu_key = wp == VK_F1 || (wp == VK_ESCAPE && win_esc_was_menu_);
           if (!menu_key && !repeat && (!menu::IsOpen() || !down))
-            rex::input::mnk::InjectKey(uint16_t(wp), down);
+            gtav::native::pc::InjectKey(uint16_t(wp), down);
           // Alt alone would open the window's system menu: keep it for the game (Alt+F4 still closes).
           if ((msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) && wp != VK_F4) return 0;
           break;
@@ -420,11 +420,11 @@ class Renderer {
           const uint16_t vk = (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP)   ? VK_LBUTTON
                               : (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP) ? VK_RBUTTON
                                                                                : VK_MBUTTON;
-          if (!menu::IsOpen() || !down) rex::input::mnk::InjectKey(vk, down);
+          if (!menu::IsOpen() || !down) gtav::native::pc::InjectKey(vk, down);
           break;
         }
         case WM_MOUSEWHEEL:
-          if (!menu::IsOpen()) rex::input::mnk::InjectMouseWheel(GET_WHEEL_DELTA_WPARAM(wp));
+          if (!menu::IsOpen()) gtav::native::pc::InjectMouseWheel(GET_WHEEL_DELTA_WPARAM(wp));
           break;
         case WM_INPUT: {  // raw mouse motion: only while the pointer is locked for mouse look
           if (!win_mouse_locked_) break;
@@ -433,11 +433,11 @@ class Renderer {
           if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lp), RID_INPUT, &raw, &size, sizeof(RAWINPUTHEADER)) !=
                   UINT(-1) &&
               raw.header.dwType == RIM_TYPEMOUSE && !(raw.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE))
-            rex::input::mnk::InjectMouseMotion(float(raw.data.mouse.lLastX), float(raw.data.mouse.lLastY));
+            gtav::native::pc::InjectMouseMotion(float(raw.data.mouse.lLastX), float(raw.data.mouse.lLastY));
           break;
         }
-        case WM_SETFOCUS: rex::input::mnk::InjectFocus(true); break;
-        case WM_KILLFOCUS: rex::input::mnk::InjectFocus(false); break;
+        case WM_SETFOCUS: gtav::native::pc::InjectFocus(true); break;
+        case WM_KILLFOCUS: gtav::native::pc::InjectFocus(false); break;
         default: break;
       }
     }
@@ -648,8 +648,8 @@ class Renderer {
 #endif
 
 #if !defined(_WIN32) && !defined(__ANDROID__) && !(defined(__APPLE__) && TARGET_OS_IPHONE)
-  // Keyboard and mouse for the game (the SDK's mnk driver, --mnk_mode / --mnk_mouse) listen to the
-  // SDK's own window, which "on" mode hides: the native window's keys, mouse and focus never
+  // Keyboard and mouse for the game (the shell's PC input driver, --mnk_mode / --mnk_mouse) listen
+  // to the SDK's own window, which "on" mode hides: the native window's keys, mouse and focus never
   // reached them (issue #2). Re-sent as the SDK window's events; not while the Esc menu is open.
   static inline SDL_WindowID sdk_window_id_ = 0;
   static inline SDL_WindowID native_window_id_ = 0;

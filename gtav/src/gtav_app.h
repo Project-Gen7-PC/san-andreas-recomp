@@ -9,6 +9,7 @@
 
 #include "native/menu.h"
 #include "native/controls.h"
+#include "native/pc_input_driver.h"
 #include "pc_controls.h"
 #include "bug_report.h"
 #include "native/touch_controls.h"
@@ -55,6 +56,7 @@ class GtavApp : public rex::ReXApp {
     config.input_factory = [](bool tool_mode) -> std::unique_ptr<rex::system::IInputSystem> {
       auto input = rex::input::CreateDefaultInputSystem(tool_mode);
       if (!tool_mode) input->AddDriver(gtav::native::touch::CreateDriver());
+      if (!tool_mode) input->AddDriver(gtav::native::pc::CreateDriver());
       return input;
     };
   }

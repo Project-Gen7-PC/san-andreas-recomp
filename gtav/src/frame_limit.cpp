@@ -12,8 +12,7 @@
 #include <rex/chrono/clock.h>
 #include <rex/cvar.h>
 #include <rex/hook.h>
-#include <rex/input/mnk/mnk_input_driver.h>
-
+#include "native/pc_input_driver.h"
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -131,8 +130,8 @@ REX_HOOK_RAW(sub_827B5878) {
   int32_t limit = REXCVAR_GET(gtav_fps_limit);
   if (REXCVAR_GET(gtav_vehicle_30fps)) {
     // The player's context comes from the game (pc_controls.cpp, also without keyboard/mouse).
-    using C = rex::input::mnk::InputContext;
-    switch (rex::input::mnk::GetGameplayContext()) {
+    using C = gtav::native::pc::InputContext;
+    switch (gtav::native::pc::GetGameplayContext()) {
       case C::kCar: case C::kBike: case C::kBicycle: case C::kBoat: case C::kAircraft: case C::kSub:
         // (never 56-64: at ~60 fps the handling runs ~50% fast; see gtav_vehicle_fps)
         limit = REXCVAR_GET(gtav_vehicle_fps);

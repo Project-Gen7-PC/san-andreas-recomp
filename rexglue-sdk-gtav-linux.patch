@@ -1,4 +1,4 @@
-diff --git a/CMakeLists.txt b/CMakeLists.txt
+iff --git a/CMakeLists.txt b/CMakeLists.txt
 index 9b3cdf5..f2f21f0 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
@@ -338,237 +338,120 @@ index 1cb3faa..a68b9cc 100644
  
  /// Create a default InputSystem with SDL + NOP drivers.
 diff --git a/include/rex/input/mnk/mnk_input_driver.h b/include/rex/input/mnk/mnk_input_driver.h
-index c8751b7..d61a04a 100644
+deleted file mode 100644
+index c8751b7..0000000
 --- a/include/rex/input/mnk/mnk_input_driver.h
-+++ b/include/rex/input/mnk/mnk_input_driver.h
-@@ -13,17 +13,67 @@
- #include <rex/input/input_driver.h>
- #include <rex/ui/window.h>
- #include <rex/ui/window_listener.h>
-+#include <rex/input/mnk/mouse_stick.h>
- 
- #include <atomic>
-+#include <chrono>
- #include <cstdint>
- #include <mutex>
- #include <queue>
- #include <string>
-+#include <utility>
-+#include <vector>
- 
- namespace rex::input::mnk {
- 
- void SetMouseLookActive(bool active);
- bool IsMouseLookActive();
-+// The title reports whether the player drives: the keybind_veh_* layout replaces the on-foot one
-+// (GTA V on PC: W/S drive, mouse buttons aim and shoot from the vehicle). Any thread.
-+void SetVehicleContext(bool in_vehicle);
-+
-+// What the player is doing, as the title sees it: picks the PC layout's key table (mnk_pc_layout).
-+enum class InputContext : int {
-+  kOnFoot, kCar, kBike, kBicycle, kAircraft, kBoat, kSub, kParachute, kFrontend
-+};
-+void SetInputContext(InputContext context);
-+InputContext GetInputContext();
-+// The same without the pause menu: what the player is doing in the world.
-+InputContext GetGameplayContext();
-+// Pause menu / frontend open (scripts stop while paused, so the title reports it separately).
-+void SetFrontendActive(bool active);
-+
-+// What a key binding drives: a pad control, or (past kRSRight) an action the driver or the title
-+// performs. Order is part of the API (the title's saved bindings use the names, not the values).
-+enum class PadOutput : int {
-+  kA, kB, kX, kY, kLB, kRB, kL3, kR3, kBack, kStart, kDUp, kDDown, kDLeft, kDRight,
-+  kLT, kRT, kLSLeft, kLSRight, kLSUp, kLSDown, kRSUp, kRSDown, kRSLeft, kRSRight, kBothSticks,
-+  kWeaponNext, kWeaponPrevious,
-+  kWeaponUnarmed, kWeaponMelee, kWeaponShotgun, kWeaponHeavy, kWeaponSpecial, kWeaponPistol,
-+  kWeaponSmg, kWeaponRifle, kWeaponSniper,
-+  kSwitchMichael, kSwitchFranklin, kSwitchTrevor,
-+  kVehicleWeaponNext, kAircraftWeaponNext, kScrollUp, kScrollDown,
-+  kCount
-+};
-+// Bindings of one InputContext (as int), or of everything but the pause menu (table 9). Keys: the
-+// keybind syntax ("Shift", "LMB", "WheelUp", "Ctrl+X", alternatives comma-separated). Replaces the
-+// built-in PC defaults for that table. Any thread.
-+void SetContextBindings(int table, std::vector<std::pair<std::string, PadOutput>> binds);
-+// Mouse look per context: sensitivity factor (0 = unchanged) and inverted vertical axis.
-+void SetMouseOptions(InputContext context, float scale, bool invert);
-+
-+// Input from a window the driver is not attached to (the title's own game window, e.g. a Win32
-+// window on Windows): virtual-key codes (mouse buttons are VK_LBUTTON/RBUTTON/MBUTTON), relative
-+// mouse motion in pixels, wheel in WHEEL_DELTA units (120 a detent), focus. Any thread.
-+void InjectKey(uint16_t virtual_key, bool down);
-+void InjectMouseMotion(float dx, float dy);
-+void InjectMouseWheel(int32_t delta);
-+void InjectFocus(bool focused);
-+
-+// PC actions the console pad has no button for, carried out by the title: the next request, or 0.
-+// 1-9 = weapon category key, kWeaponNext / kWeaponPrevious = mouse wheel, kSwitch* = F5-F7.
-+constexpr int kWeaponNext = 100, kWeaponPrevious = 101;
-+int TakeWeaponRequest();
- 
- class MnkInputDriver final : public InputDriver,
-                              public rex::ui::WindowInputListener,
-@@ -50,6 +100,7 @@ class MnkInputDriver final : public InputDriver,
-   void OnMouseDown(rex::ui::MouseEvent& e) override;
-   void OnMouseUp(rex::ui::MouseEvent& e) override;
-   void OnMouseMove(rex::ui::MouseEvent& e) override;
-+  void OnMouseWheel(rex::ui::MouseEvent& e) override;
- 
-   // WindowListener
-   void OnClosing(rex::ui::UIEvent& e) override;
-@@ -60,6 +111,16 @@ class MnkInputDriver final : public InputDriver,
-   bool IsEnabled() const;
-   void SetKeyState(uint16_t vk, bool down);
-   void EnqueueKeystroke(uint16_t vk_pad, bool down);
-+  void MapPcLayout(uint16_t* buttons, uint8_t* lt, uint8_t* rt, int32_t* lx, int32_t* ly);
-+
-+ public:
-+  // InjectKey & co. (see above).
-+  void Inject(uint16_t vk, bool down);
-+  void InjectMotion(float dx, float dy);
-+  void InjectWheel(int32_t delta);
-+  void InjectFocusState(bool focused);
-+
-+ private:
- 
-   // Called from the guest thread. The rest of the capture path stays on the UI
-   // thread, since every Window call in it reaches SDL.
-@@ -75,12 +136,23 @@ class MnkInputDriver final : public InputDriver,
- 
-   std::mutex state_mutex_;
-   bool key_down_[256] = {};
-+  // PC layout: mouse wheel (scroll units), short presses it turns into, edge state of 1-9 / F5-F7.
-+  int32_t wheel_accum_ = 0;
-+  int32_t rs_pulse_y_ = 0;
-+  std::chrono::steady_clock::time_point pulse_until_[32] = {};
-+  bool special_down_[64] = {};
-+  int32_t rs_pulse_x_ = 0;
-+  std::chrono::steady_clock::time_point switch_start_{};  // F5-F7 character switch in progress
-+  int switch_target_ = 0;
-+  int32_t switch_stick_x_ = 0, switch_stick_y_ = 0;
- 
-   // Mouse delta tracking. Fractional because relative motion arrives in
-   // fractions of a pixel, and truncating each event drops slow movement.
-   // Filled on the UI thread, drained on the guest thread, hence the lock.
-   float mouse_dx_ = 0.0f;
-   float mouse_dy_ = 0.0f;
-+  MouseStick mouse_stick_;
-+  std::chrono::steady_clock::time_point mouse_polled_{};
- 
-   // UI thread only.
-   int32_t prev_mouse_x_ = 0;
-diff --git a/include/rex/input/mnk/mouse_stick.h b/include/rex/input/mnk/mouse_stick.h
-new file mode 100644
-index 0000000..2b90027
---- /dev/null
-+++ b/include/rex/input/mnk/mouse_stick.h
-@@ -0,0 +1,73 @@
-+/**
-+ * gtav - mouse movement to right stick deflection.
-+ *
-+ * GTA V turns the camera at a speed set by the stick, past a round deadzone. Sending the mouse
-+ * delta as the deflection itself lost every slow movement in the deadzone, made the speed depend on
-+ * the frame rate and cut fast movements off. Here a movement is an angle: the deflection is the one
-+ * that turns the camera by that angle until the next poll, and what a poll cannot deliver at full
-+ * stick is carried into the next ones.
-+ *
-+ * Camera response measured in the game on foot (2026-12-23, GET_GAMEPLAY_CAM_ROT against
-+ * --input_script): deadzone ~8000 of 32767 on the stick's length, then linear; 157 deg/s sideways
-+ * and 100 deg/s up/down per unit, up/down flattening out above ~0.6.
-+ */
-+#pragma once
-+
-+#include <algorithm>
-+#include <cmath>
-+#include <cstdint>
-+
-+namespace rex::input::mnk {
-+
-+class MouseStick {
-+ public:
-+  static constexpr double kDeadzone = 8000.0 / 32767.0;
-+  static constexpr double kYawRate = 157.0;    // deg/s at full deflection
-+  static constexpr double kPitchRate = 100.0;  // deg/s per unit
-+  static constexpr double kMaxPitch = 0.6;     // no faster above this
-+  static constexpr double kDegreesPerPixel = 0.08;  // at sensitivity 1
-+  static constexpr double kCarrySeconds = 0.1;      // longest catch-up after a flick
-+  static constexpr double kMinPoll = 0.004;  // a second poll in the same frame repeats the first
-+
-+  void Reset() { yaw_ = pitch_ = 0.0; x_ = y_ = 0; }
-+
-+  // dx, dy: pixels since the last call, sensitivity applied; positive = right, up.
-+  // seconds: time since the last call.
-+  void Update(double dx, double dy, double seconds) {
-+    yaw_ += dx * kDegreesPerPixel;
-+    pitch_ += dy * kDegreesPerPixel;
-+    since_ += seconds;
-+    if (since_ < kMinPoll) return;
-+    const double dt = std::min(since_, 0.05);
-+    since_ = 0.0;
-+    double ux = yaw_ / (kYawRate * dt);
-+    double uy = std::clamp(pitch_ / (kPitchRate * dt), -kMaxPitch, kMaxPitch);
-+    double length = std::hypot(ux, uy);
-+    if (length > 1.0) {
-+      ux /= length;
-+      uy /= length;
-+      length = 1.0;
-+    }
-+    if (length < 1e-4) {
-+      Reset();
-+      return;
-+    }
-+    yaw_ = Carry(yaw_ - ux * kYawRate * dt, kYawRate);
-+    pitch_ = Carry(pitch_ - uy * kPitchRate * dt, kPitchRate * kMaxPitch);
-+    const double k = (kDeadzone + length * (1.0 - kDeadzone)) / length * 32767.0;
-+    x_ = int32_t(std::lround(ux * k));
-+    y_ = int32_t(std::lround(uy * k));
-+  }
-+  int32_t x() const { return x_; }
-+  int32_t y() const { return y_; }
-+
-+ private:
-+  static double Carry(double left, double rate) {
-+    return std::clamp(left, -rate * kCarrySeconds, rate * kCarrySeconds);
-+  }
-+  double yaw_ = 0.0, pitch_ = 0.0;  // degrees not turned yet
-+  double since_ = 0.0;
-+  int32_t x_ = 0, y_ = 0;
-+};
-+
-+}  // namespace rex::input::mnk
-diff --git a/include/rex/input/pad_remap.h b/include/rex/input/pad_remap.h
-new file mode 100644
-index 0000000..2ef7571
---- /dev/null
-+++ b/include/rex/input/pad_remap.h
-@@ -0,0 +1,26 @@
-+/**
-+ * @file        input/pad_remap.h
-+ * @brief       Remapping of real controllers' buttons and triggers (title settings).
-+ */
-+#pragma once
-+
-+#include <array>
-+#include <cstdint>
-+
-+#include <rex/input/input.h>
-+
-+namespace rex::input {
-+
-+// The remappable controls of a pad, in this order.
-+enum PadControl : uint8_t {
-+  kPadA, kPadB, kPadX, kPadY, kPadLB, kPadRB, kPadL3, kPadR3, kPadBack, kPadStart,
-+  kPadDUp, kPadDDown, kPadDLeft, kPadDRight, kPadLT, kPadRT, kPadControlCount
-+};
-+
-+// map[physical] = what the game sees; identity = no remap. Any thread.
-+void SetPadRemap(const std::array<uint8_t, kPadControlCount>& map);
-+
-+// Applies the remap to one real pad's state (InputSystem, synthetic devices excluded).
-+void ApplyPadRemap(X_INPUT_STATE& state);
-+
-+}  // namespace rex::input
++++ /dev/null
+@@ -1,109 +0,0 @@
+-/**
+- * @file        rex/input/mnk/mnk_input_driver.h
+- * @brief       Keyboard/mouse input driver - maps MnK to Xbox 360 controller.
+- *
+- * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
+- *              All rights reserved.
+- *
+- * @license     BSD 3-Clause License
+- *              See LICENSE file in the project root for full license text.
+- */
+-#pragma once
+-
+-#include <rex/input/input_driver.h>
+-#include <rex/ui/window.h>
+-#include <rex/ui/window_listener.h>
+-
+-#include <atomic>
+-#include <cstdint>
+-#include <mutex>
+-#include <queue>
+-#include <string>
+-
+-namespace rex::input::mnk {
+-
+-void SetMouseLookActive(bool active);
+-bool IsMouseLookActive();
+-
+-class MnkInputDriver final : public InputDriver,
+-                             public rex::ui::WindowInputListener,
+-                             public rex::ui::WindowListener {
+- public:
+-  explicit MnkInputDriver(rex::ui::Window* window, size_t window_z_order);
+-  ~MnkInputDriver() override;
+-
+-  X_STATUS Setup() override;
+-
+-  void EnumerateDevices(std::vector<DeviceInfo>& out) override;
+-  X_RESULT GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) override;
+-  X_RESULT GetDeviceCapabilities(DeviceId id, uint32_t flags,
+-                                 X_INPUT_CAPABILITIES* out_caps) override;
+-  X_RESULT SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* vibration) override;
+-  X_RESULT GetDeviceKeystroke(DeviceId id, uint32_t flags,
+-                              X_INPUT_KEYSTROKE* out_keystroke) override;
+-
+-  void OnWindowAvailable(rex::ui::Window* window) override;
+-
+-  // WindowInputListener
+-  void OnKeyDown(rex::ui::KeyEvent& e) override;
+-  void OnKeyUp(rex::ui::KeyEvent& e) override;
+-  void OnMouseDown(rex::ui::MouseEvent& e) override;
+-  void OnMouseUp(rex::ui::MouseEvent& e) override;
+-  void OnMouseMove(rex::ui::MouseEvent& e) override;
+-
+-  // WindowListener
+-  void OnClosing(rex::ui::UIEvent& e) override;
+-  void OnLostFocus(rex::ui::UISetupEvent& e) override;
+-  void OnGotFocus(rex::ui::UISetupEvent& e) override;
+-
+- private:
+-  bool IsEnabled() const;
+-  void SetKeyState(uint16_t vk, bool down);
+-  void EnqueueKeystroke(uint16_t vk_pad, bool down);
+-
+-  // Called from the guest thread. The rest of the capture path stays on the UI
+-  // thread, since every Window call in it reaches SDL.
+-  void QueueMouseCaptureUpdate(bool should_capture);
+-  void ApplyMouseCaptureFromUIThread();
+-  void ReleaseMouseCaptureFromUIThread(rex::ui::Window* window);
+-  void RecenterCursorFromUIThread(int32_t x, int32_t y);
+-  // Safe to call from any thread.
+-  void DetachFromWindow();
+-
+-  // Only the UI thread writes it, so only guest thread access needs the lock.
+-  rex::ui::Window* attached_window_ = nullptr;
+-
+-  std::mutex state_mutex_;
+-  bool key_down_[256] = {};
+-
+-  // Mouse delta tracking. Fractional because relative motion arrives in
+-  // fractions of a pixel, and truncating each event drops slow movement.
+-  // Filled on the UI thread, drained on the guest thread, hence the lock.
+-  float mouse_dx_ = 0.0f;
+-  float mouse_dy_ = 0.0f;
+-
+-  // UI thread only.
+-  int32_t prev_mouse_x_ = 0;
+-  int32_t prev_mouse_y_ = 0;
+-  bool mouse_captured_ = false;
+-  // Whether the window has the pointer locked and is reporting relative motion.
+-  bool relative_mouse_mode_ = false;
+-  // Cursor visibility to restore on capture release - the window owner may run
+-  // an auto-hide policy that capture must not permanently override.
+-  rex::ui::Window::CursorVisibility precapture_cursor_visibility_ =
+-      rex::ui::Window::CursorVisibility::kVisible;
+-
+-  // Guest thread to UI thread. The queued flag coalesces the posts.
+-  std::atomic<bool> mouse_capture_requested_{false};
+-  std::atomic<bool> mouse_capture_update_queued_{false};
+-
+-  std::atomic<bool> has_focus_{true};
+-
+-  // Keystroke queue
+-  std::queue<X_INPUT_KEYSTROKE> keystroke_queue_;
+-
+-  // Packet number incremented on state change
+-  uint32_t packet_number_ = 0;
+-};
+-
+-}  // namespace rex::input::mnk
 diff --git a/include/rex/platform.h b/include/rex/platform.h
 index e90418d..9f5d0f8 100644
 --- a/include/rex/platform.h
@@ -734,43 +617,6 @@ index 352af67..2f6123f 100644
    std::vector<uint8_t> stack_;
    void (*entry_)(void*) = nullptr;
    void* arg_ = nullptr;
-diff --git a/include/rex/ui/surface_android.h b/include/rex/ui/surface_android.h
-new file mode 100644
-index 0000000..a721b58
---- /dev/null
-+++ b/include/rex/ui/surface_android.h
-@@ -0,0 +1,31 @@
-+#pragma once
-+/**
-+ * @file        rex/ui/surface_android.h
-+ * @brief       Android ANativeWindow surface (from SDL3's Android window)
-+ *
-+ * @license     BSD 3-Clause License
-+ *              See LICENSE file in the project root for full license text.
-+ */
-+
-+#include <rex/ui/surface.h>
-+
-+struct ANativeWindow;
-+
-+namespace rex {
-+namespace ui {
-+
-+class AndroidNativeWindowSurface final : public Surface {
-+ public:
-+  explicit AndroidNativeWindowSurface(ANativeWindow* window) : window_(window) {}
-+  TypeIndex GetType() const override { return kTypeIndex_AndroidNativeWindow; }
-+  ANativeWindow* window() const { return window_; }
-+
-+ protected:
-+  bool GetSizeImpl(uint32_t& width_out, uint32_t& height_out) const override;
-+
-+ private:
-+  ANativeWindow* window_;
-+};
-+
-+}  // namespace ui
-+}  // namespace rex
 diff --git a/include/rex/ui/windowed_app.h b/include/rex/ui/windowed_app.h
 index 50638d6..feec200 100644
 --- a/include/rex/ui/windowed_app.h
@@ -3918,7 +3764,7 @@ index a53a222..b41a857 100644
 +  return mask;
 +}
 diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
-index 001f36b..c13d8f6 100644
+index 001f36b..0a6a909 100644
 --- a/src/graphics/vulkan/command_processor.cpp
 +++ b/src/graphics/vulkan/command_processor.cpp
 @@ -10,6 +10,7 @@
@@ -3971,27 +3817,7 @@ index 001f36b..c13d8f6 100644
  REXCVAR_DEFINE_BOOL(vulkan_readback_resolve, false, "GPU/Vulkan",
                      "Read render-to-texture results on the CPU")
      .lifecycle(rex::cvar::Lifecycle::kHotReload);
-@@ -930,10 +959,15 @@ bool VulkanCommandProcessor::SetupContext() {
-     return false;
-   }
-   if (!device_properties.vertexPipelineStoresAndAtomics) {
--    REXGPU_ERROR(
--        "Vulkan vertexPipelineStoresAndAtomics is required for GPU emulation and "
--        "D3D12 parity, but unsupported by the selected device");
--    return false;
-+    if (REXCVAR_GET(vulkan_require_vertex_pipeline_stores_and_atomics)) {
-+      REXGPU_ERROR(
-+          "Vulkan vertexPipelineStoresAndAtomics is required for GPU emulation and "
-+          "D3D12 parity, but unsupported by the selected device");
-+      return false;
-+    }
-+    REXGPU_WARN(
-+        "Vulkan vertexPipelineStoresAndAtomics unsupported: vertex shader memory exports are "
-+        "skipped (vulkan_require_vertex_pipeline_stores_and_atomics=false)");
-   }
-   if (!device_properties.geometryShader) {
-     if (REXCVAR_GET(vulkan_require_geometry_shader)) {
-@@ -1066,6 +1100,10 @@ bool VulkanCommandProcessor::SetupContext() {
+@@ -1066,6 +1095,10 @@ bool VulkanCommandProcessor::SetupContext() {
      shared_memory_descriptor_buffer_info.buffer = shared_memory_->buffer();
      shared_memory_descriptor_buffer_info.offset = shared_memory_binding_range * i;
      shared_memory_descriptor_buffer_info.range = shared_memory_binding_range;
@@ -4002,7 +3828,7 @@ index 001f36b..c13d8f6 100644
    }
    VkWriteDescriptorSet write_descriptor_sets[2];
    VkWriteDescriptorSet& write_descriptor_set_shared_memory = write_descriptor_sets[0];
-@@ -2275,7 +2313,13 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
+@@ -2275,7 +2308,13 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
    vertex_buffers_in_sync_[0] = 0;
    vertex_buffers_in_sync_[1] = 0;
  
@@ -4017,7 +3843,7 @@ index 001f36b..c13d8f6 100644
      return;
    ui::Presenter* presenter = graphics_system_->presenter();
    if (!presenter) {
-@@ -3594,8 +3638,12 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -3594,8 +3633,12 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
    SCOPE_profile_cpu_f("gpu");
  #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
  
@@ -4030,7 +3856,7 @@ index 001f36b..c13d8f6 100644
    auto draw_fail = [&](const char* stage) {
      auto vgt_draw_initiator = regs.Get<reg::VGT_DRAW_INITIATOR>();
      REXGPU_ERROR(
-@@ -4385,6 +4433,9 @@ bool VulkanCommandProcessor::IssueCopy() {
+@@ -4385,6 +4428,9 @@ bool VulkanCommandProcessor::IssueCopy() {
  #if XE_GPU_FINE_GRAINED_DRAW_SCOPES
    SCOPE_profile_cpu_f("gpu");
  #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
@@ -4040,7 +3866,7 @@ index 001f36b..c13d8f6 100644
  
    if (!BeginSubmission(true)) {
      return false;
-@@ -4400,6 +4451,64 @@ bool VulkanCommandProcessor::IssueCopy() {
+@@ -4400,6 +4446,64 @@ bool VulkanCommandProcessor::IssueCopy() {
    return IssueCopy_ReadbackResolvePath();
  }
  
@@ -4105,7 +3931,7 @@ index 001f36b..c13d8f6 100644
  bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
    const ui::vulkan::VulkanDevice* const vulkan_device = GetVulkanDevice();
    const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
-@@ -4682,6 +4791,7 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
+@@ -4682,6 +4786,7 @@ bool VulkanCommandProcessor::IssueCopy_ReadbackResolvePath() {
      uint8_t* destination = memory_->TranslatePhysical(written_address);
      if (destination) {
        std::memcpy(destination, readback.mapped_data[read_index], written_length);
@@ -4159,22 +3985,23 @@ index 6788214..dbe172a 100644
                               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
    buffer_create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 diff --git a/src/input/CMakeLists.txt b/src/input/CMakeLists.txt
-index 3ea3535..edb6ec4 100644
+index 3ea3535..0a2122f 100644
 --- a/src/input/CMakeLists.txt
 +++ b/src/input/CMakeLists.txt
-@@ -5,6 +5,7 @@ add_library(rexinput OBJECT
+@@ -5,7 +5,7 @@ add_library(rexinput OBJECT
      input_system.cpp
      device_assignment.cpp
      state_merge.cpp
+-    mnk/mnk_input_driver.cpp
 +    pad_remap.cpp
-     mnk/mnk_input_driver.cpp
      nop/nop_input_driver.cpp
  )
+ add_library(rex::input ALIAS rexinput)
 diff --git a/src/input/input_system.cpp b/src/input/input_system.cpp
-index 813bb1c..36b32ae 100644
+index 813bb1c..5c5b140 100644
 --- a/src/input/input_system.cpp
 +++ b/src/input/input_system.cpp
-@@ -10,13 +10,19 @@
+@@ -10,14 +10,19 @@
   */
  
  #include <algorithm>
@@ -4190,11 +4017,12 @@ index 813bb1c..36b32ae 100644
  #include <rex/input/flags.h>
  #include <rex/input/input_driver.h>
  #include <rex/input/input_system.h>
+-#include <rex/input/mnk/mnk_input_driver.h>
 +#include <rex/input/pad_remap.h>
- #include <rex/input/mnk/mnk_input_driver.h>
  #include <rex/input/nop/nop_input_driver.h>
  #include <rex/input/sdl/sdl_input_driver.h>
-@@ -28,10 +34,93 @@ REXCVAR_DEFINE_STRING(input_backend, "sdl", "Input", "Input backend: sdl, xinput
+ #include <rex/input/state_merge.h>
+@@ -28,10 +33,93 @@ REXCVAR_DEFINE_STRING(input_backend, "sdl", "Input", "Input backend: sdl, xinput
      .allowed({"sdl", "xinput"});
  
  REXCVAR_DEFINE_BOOL(guide_button, false, "Input", "Enable guide button pass-through");
@@ -4288,7 +4116,7 @@ index 813bb1c..36b32ae 100644
  // Synthetic devices are parked past every physical ordinal so they cannot push
  // a real pad off guest user 0. SlotAssignment routes them by their synthetic
  // flag and never reads this value.
-@@ -187,6 +276,7 @@ const DeviceInfo* InputSystem::DeviceInfoFor(DeviceId id) const {
+@@ -187,6 +275,7 @@ const DeviceInfo* InputSystem::DeviceInfoFor(DeviceId id) const {
  X_RESULT InputSystem::GetCapabilities(uint32_t user_index, uint32_t flags,
                                        X_INPUT_CAPABILITIES* out_caps) {
    SCOPE_profile_cpu_f("hid");
@@ -4296,7 +4124,7 @@ index 813bb1c..36b32ae 100644
    if (!out_caps || !assignment_) {
      return X_ERROR_DEVICE_NOT_CONNECTED;
    }
-@@ -195,6 +285,17 @@ X_RESULT InputSystem::GetCapabilities(uint32_t user_index, uint32_t flags,
+@@ -195,6 +284,17 @@ X_RESULT InputSystem::GetCapabilities(uint32_t user_index, uint32_t flags,
    std::vector<DeviceId> ids;
    assignment_->DevicesForUser(user_index, ids);
    if (ids.empty()) {
@@ -4314,7 +4142,7 @@ index 813bb1c..36b32ae 100644
      return X_ERROR_DEVICE_NOT_CONNECTED;
    }
  
-@@ -214,6 +315,14 @@ X_RESULT InputSystem::GetCapabilities(uint32_t user_index, uint32_t flags,
+@@ -214,6 +314,14 @@ X_RESULT InputSystem::GetCapabilities(uint32_t user_index, uint32_t flags,
  
  X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
    SCOPE_profile_cpu_f("hid");
@@ -4329,7 +4157,7 @@ index 813bb1c..36b32ae 100644
    if (!assignment_) {
      return X_ERROR_DEVICE_NOT_CONNECTED;
    }
-@@ -233,6 +342,9 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
+@@ -233,6 +341,9 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
      if (driver->GetDeviceState(id, &state) != X_ERROR_SUCCESS) {
        continue;
      }
@@ -4339,7 +4167,7 @@ index 813bb1c..36b32ae 100644
      active_devices_.Observe(user_index, id, state.gamepad);
      if (!any) {
        merged = state;
-@@ -253,6 +365,7 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
+@@ -253,6 +364,7 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
  
  X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration) {
    SCOPE_profile_cpu_f("hid");
@@ -4347,7 +4175,7 @@ index 813bb1c..36b32ae 100644
    if (!assignment_) {
      return X_ERROR_DEVICE_NOT_CONNECTED;
    }
-@@ -295,6 +408,7 @@ X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration
+@@ -295,6 +407,7 @@ X_RESULT InputSystem::SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration
  X_RESULT InputSystem::GetKeystroke(uint32_t user_index, uint32_t flags,
                                     X_INPUT_KEYSTROKE* out_keystroke) {
    SCOPE_profile_cpu_f("hid");
@@ -4355,24 +4183,57 @@ index 813bb1c..36b32ae 100644
    if (!assignment_) {
      return X_ERROR_DEVICE_NOT_CONNECTED;
    }
+@@ -341,11 +454,7 @@ std::unique_ptr<InputSystem> CreateDefaultInputSystem(bool tool_mode) {
+       }
+     }
+ 
+-    // MnK driver (keyboard/mouse -> controller emulation)
+-    auto mnk_driver = std::make_unique<mnk::MnkInputDriver>(nullptr, 0);
+-    if (mnk_driver->Setup() == X_STATUS_SUCCESS) {
+-      input->AddDriver(std::move(mnk_driver));
+-    }
++    // Keyboard/mouse: the title adds its own PC input driver (gtav's shell owns the PC layout now).
+   }
+ 
+   // NOP driver (primary in tool mode, fallback otherwise)
 diff --git a/src/input/mnk/mnk_input_driver.cpp b/src/input/mnk/mnk_input_driver.cpp
-index 3f9422d..9ff8c4a 100644
+deleted file mode 100644
+index 3f9422d..0000000
 --- a/src/input/mnk/mnk_input_driver.cpp
-+++ b/src/input/mnk/mnk_input_driver.cpp
-@@ -22,6 +22,9 @@
- #include <cstdlib>
- #include <cstring>
- #include <string_view>
-+#include <chrono>
-+#include <iterator>
-+#include <vector>
- 
- REXCVAR_DEFINE_BOOL(mnk_mode, false, "Input", "Enable keyboard/mouse controller emulation");
- REXCVAR_DEFINE_BOOL(mnk_mouse, false, "Input",
-@@ -30,33 +33,36 @@ REXCVAR_DEFINE_BOOL(mnk_mouse, false, "Input",
- REXCVAR_DEFINE_DOUBLE(mnk_sensitivity, 1.0, "Input", "Mouse sensitivity for right stick")
-     .range(0.01, 10.0);
- 
++++ /dev/null
+@@ -1,581 +0,0 @@
+-/**
+- * @file        input/mnk/mnk_input_driver.cpp
+- * @brief       Keyboard/mouse input driver implementation.
+- *
+- * @copyright   Copyright (c) 2026 Tom Clay <tomc@tctechstuff.com>
+- *              All rights reserved.
+- *
+- * @license     BSD 3-Clause License
+- *              See LICENSE file in the project root for full license text.
+- */
+-#include <rex/input/mnk/mnk_input_driver.h>
+-
+-#include <rex/cvar.h>
+-#include <rex/input/input.h>
+-#include <rex/logging.h>
+-#include <rex/ui/keybinds.h>
+-#include <rex/ui/virtual_key.h>
+-#include <rex/ui/window.h>
+-
+-#include <algorithm>
+-#include <cmath>
+-#include <cstdlib>
+-#include <cstring>
+-#include <string_view>
+-
+-REXCVAR_DEFINE_BOOL(mnk_mode, false, "Input", "Enable keyboard/mouse controller emulation");
+-REXCVAR_DEFINE_BOOL(mnk_mouse, false, "Input",
+-                    "Use the mouse for the right stick. Off means the right stick comes "
+-                    "from the keybind_rstick_* keys only");
+-REXCVAR_DEFINE_DOUBLE(mnk_sensitivity, 1.0, "Input", "Mouse sensitivity for right stick")
+-    .range(0.01, 10.0);
+-
 -REXCVAR_DEFINE_STRING(keybind_a, "Semicolon,Space", "Input/Keybinds/Controller", "A button");
 -REXCVAR_DEFINE_STRING(keybind_b, "Quote,Backspace", "Input/Keybinds/Controller", "B button");
 -REXCVAR_DEFINE_STRING(keybind_x, "L", "Input/Keybinds/Controller", "X button");
@@ -4381,244 +4242,243 @@ index 3f9422d..9ff8c4a 100644
 -REXCVAR_DEFINE_STRING(keybind_right_trigger, "E,O", "Input/Keybinds/Controller", "Right trigger");
 -REXCVAR_DEFINE_STRING(keybind_left_shoulder, "1", "Input/Keybinds/Controller", "Left shoulder");
 -REXCVAR_DEFINE_STRING(keybind_right_shoulder, "3", "Input/Keybinds/Controller", "Right shoulder");
-+REXCVAR_DEFINE_STRING(keybind_a, "Shift,Return", "Input/Keybinds/Controller", "A button");
-+REXCVAR_DEFINE_STRING(keybind_b, "R,Backspace", "Input/Keybinds/Controller", "B button");
-+REXCVAR_DEFINE_STRING(keybind_x, "Space", "Input/Keybinds/Controller", "X button");
-+REXCVAR_DEFINE_STRING(keybind_y, "F", "Input/Keybinds/Controller", "Y button");
-+REXCVAR_DEFINE_STRING(keybind_left_trigger, "RMB", "Input/Keybinds/Controller", "Left trigger");
-+REXCVAR_DEFINE_STRING(keybind_right_trigger, "LMB", "Input/Keybinds/Controller", "Right trigger");
-+REXCVAR_DEFINE_STRING(keybind_left_shoulder, "Tab", "Input/Keybinds/Controller", "Left shoulder");
-+REXCVAR_DEFINE_STRING(keybind_right_shoulder, "Q", "Input/Keybinds/Controller", "Right shoulder");
- REXCVAR_DEFINE_STRING(keybind_lstick_up, "W", "Input/Keybinds/Controller", "Left stick up");
- REXCVAR_DEFINE_STRING(keybind_lstick_down, "S", "Input/Keybinds/Controller", "Left stick down");
- REXCVAR_DEFINE_STRING(keybind_lstick_left, "A", "Input/Keybinds/Controller", "Left stick left");
- REXCVAR_DEFINE_STRING(keybind_lstick_right, "D", "Input/Keybinds/Controller", "Left stick right");
+-REXCVAR_DEFINE_STRING(keybind_lstick_up, "W", "Input/Keybinds/Controller", "Left stick up");
+-REXCVAR_DEFINE_STRING(keybind_lstick_down, "S", "Input/Keybinds/Controller", "Left stick down");
+-REXCVAR_DEFINE_STRING(keybind_lstick_left, "A", "Input/Keybinds/Controller", "Left stick left");
+-REXCVAR_DEFINE_STRING(keybind_lstick_right, "D", "Input/Keybinds/Controller", "Left stick right");
 -REXCVAR_DEFINE_STRING(keybind_lstick_press, "F", "Input/Keybinds/Controller", "Left stick press");
 -REXCVAR_DEFINE_STRING(keybind_rstick_up, "Up", "Input/Keybinds/Controller", "Right stick up");
 -REXCVAR_DEFINE_STRING(keybind_rstick_down, "Down", "Input/Keybinds/Controller", "Right stick down");
 -REXCVAR_DEFINE_STRING(keybind_rstick_left, "Left", "Input/Keybinds/Controller", "Right stick left");
 -REXCVAR_DEFINE_STRING(keybind_rstick_right, "Right", "Input/Keybinds/Controller",
-+REXCVAR_DEFINE_STRING(keybind_lstick_press, "Control", "Input/Keybinds/Controller", "Left stick press");
-+REXCVAR_DEFINE_STRING(keybind_rstick_up, "", "Input/Keybinds/Controller", "Right stick up");
-+REXCVAR_DEFINE_STRING(keybind_rstick_down, "", "Input/Keybinds/Controller", "Right stick down");
-+REXCVAR_DEFINE_STRING(keybind_rstick_left, "", "Input/Keybinds/Controller", "Right stick left");
-+REXCVAR_DEFINE_STRING(keybind_rstick_right, "", "Input/Keybinds/Controller",
-                       "Right stick right");
+-                      "Right stick right");
 -REXCVAR_DEFINE_STRING(keybind_rstick_press, "K", "Input/Keybinds/Controller", "Right stick press");
 -REXCVAR_DEFINE_STRING(keybind_dpad_up, "Shift+Up", "Input/Keybinds/Controller", "D-pad up");
 -REXCVAR_DEFINE_STRING(keybind_dpad_down, "Shift+Down", "Input/Keybinds/Controller", "D-pad down");
 -REXCVAR_DEFINE_STRING(keybind_dpad_left, "Shift+Left", "Input/Keybinds/Controller", "D-pad left");
 -REXCVAR_DEFINE_STRING(keybind_dpad_right, "Shift+Right", "Input/Keybinds/Controller",
-+REXCVAR_DEFINE_STRING(keybind_rstick_press, "C", "Input/Keybinds/Controller", "Right stick press");
-+REXCVAR_DEFINE_STRING(keybind_dpad_up, "Up", "Input/Keybinds/Controller", "D-pad up");
-+REXCVAR_DEFINE_STRING(keybind_dpad_down, "Alt,Down", "Input/Keybinds/Controller", "D-pad down");
-+REXCVAR_DEFINE_STRING(keybind_dpad_left, "G,Left", "Input/Keybinds/Controller", "D-pad left");
-+REXCVAR_DEFINE_STRING(keybind_dpad_right, "E,Right", "Input/Keybinds/Controller",
-                       "D-pad right");
+-                      "D-pad right");
 -REXCVAR_DEFINE_STRING(keybind_back, "Z,Tab", "Input/Keybinds/Controller", "Back button");
 -REXCVAR_DEFINE_STRING(keybind_start, "X,Return", "Input/Keybinds/Controller", "Start button");
-+REXCVAR_DEFINE_STRING(keybind_back, "V", "Input/Keybinds/Controller", "Back button");
-+REXCVAR_DEFINE_STRING(keybind_start, "P", "Input/Keybinds/Controller", "Start button");
- REXCVAR_DEFINE_STRING(keybind_guide, "", "Input/Keybinds/Controller", "Guide button");
-+REXCVAR_DEFINE_BOOL(mnk_pc_layout, true, "Input",
-+                    "GTA V PC keyboard/mouse layout: per-context key tables (on foot, vehicles, aircraft, "
-+                    "parachute, pause menu) from the PC game's defaults; off = the keybind_* cvars");
- 
- namespace rex::input::mnk {
- 
-@@ -71,6 +77,9 @@ constexpr rex::input::DeviceId kMnkDevice = static_cast<rex::input::DeviceId>(0x
- // it. That is what lets the D-pad share the arrow keys. A consequence is
- // that binding a bare modifier name ("Shift") can never fire, since holding it
- // makes the live mask non-zero while the bind wants zero.
-+// Unassigned virtual-key codes standing for one mouse wheel detent (PC binds "WheelUp/WheelDown").
-+constexpr uint16_t kWheelUpKey = 0x0E;
-+constexpr uint16_t kWheelDownKey = 0x0F;
- constexpr uint8_t kModShift = 1u << 0;
- constexpr uint8_t kModCtrl = 1u << 1;
- constexpr uint8_t kModAlt = 1u << 2;
-@@ -123,10 +132,14 @@ std::string_view TrimSpaces(std::string_view s) {
- }
- 
- bool TokenPressed(const bool (&key_down)[256], std::string_view token, uint8_t live_mods) {
-+  // A prefixed bind ("Shift+Up") needs its modifiers held; a bare one fires whatever else is held,
-+  // so Shift (sprint) or Ctrl (stealth) can be held while moving and can be bound on their own.
-   uint8_t want = TakeModifiers(token);
+-REXCVAR_DEFINE_STRING(keybind_guide, "", "Input/Keybinds/Controller", "Guide button");
+-
+-namespace rex::input::mnk {
+-
+-namespace {
+-
+-// A single device, so its handle is a constant.
+-constexpr rex::input::DeviceId kMnkDevice = static_cast<rex::input::DeviceId>(0x4D4E4B00);
+-
+-// Bind values are a comma-separated list of alternatives, each optionally
+-// carrying modifier prefixes: "Q,I" or "Shift+W". Modifier matching is exact,
+-// so "Up" stays silent while Shift is held and "Shift+Up" stays silent without
+-// it. That is what lets the D-pad share the arrow keys. A consequence is
+-// that binding a bare modifier name ("Shift") can never fire, since holding it
+-// makes the live mask non-zero while the bind wants zero.
+-constexpr uint8_t kModShift = 1u << 0;
+-constexpr uint8_t kModCtrl = 1u << 1;
+-constexpr uint8_t kModAlt = 1u << 2;
+-
+-uint8_t LiveModifiers(const bool (&key_down)[256]) {
+-  uint8_t mods = 0;
+-  if (key_down[static_cast<uint16_t>(rex::ui::VirtualKey::kShift)])
+-    mods |= kModShift;
+-  if (key_down[static_cast<uint16_t>(rex::ui::VirtualKey::kControl)])
+-    mods |= kModCtrl;
+-  if (key_down[static_cast<uint16_t>(rex::ui::VirtualKey::kMenu)])
+-    mods |= kModAlt;
+-  return mods;
+-}
+-
+-// Strips leading modifier prefixes off 'token', advancing it to the bare key
+-// name and returning the mask they require.
+-uint8_t TakeModifiers(std::string_view& token) {
+-  uint8_t mods = 0;
+-  for (;;) {
+-    size_t plus = token.find('+');
+-    if (plus == std::string_view::npos || plus == 0) {
+-      break;
+-    }
+-    std::string_view head = token.substr(0, plus);
+-    uint8_t bit = 0;
+-    if (head == "Shift") {
+-      bit = kModShift;
+-    } else if (head == "Ctrl" || head == "Control") {
+-      bit = kModCtrl;
+-    } else if (head == "Alt") {
+-      bit = kModAlt;
+-    } else {
+-      break;
+-    }
+-    mods |= bit;
+-    token.remove_prefix(plus + 1);
+-  }
+-  return mods;
+-}
+-
+-std::string_view TrimSpaces(std::string_view s) {
+-  while (!s.empty() && s.front() == ' ') {
+-    s.remove_prefix(1);
+-  }
+-  while (!s.empty() && s.back() == ' ') {
+-    s.remove_suffix(1);
+-  }
+-  return s;
+-}
+-
+-bool TokenPressed(const bool (&key_down)[256], std::string_view token, uint8_t live_mods) {
+-  uint8_t want = TakeModifiers(token);
 -  if (want != live_mods) {
-+  if ((want & live_mods) != want) {
-     return false;
-   }
-+  if (token == "WheelUp") return key_down[kWheelUpKey];
-+  if (token == "WheelDown") return key_down[kWheelDownKey];
-   rex::ui::VirtualKey vk = rex::ui::ParseVirtualKey(token);
-   if (vk == rex::ui::VirtualKey::kNone) {
-     return false;
-@@ -136,6 +149,11 @@ bool TokenPressed(const bool (&key_down)[256], std::string_view token, uint8_t l
- }
- 
- std::atomic<bool> mouse_look_active{true};
-+std::atomic<bool> vehicle_context{false};
-+std::atomic<int> input_context{0};
-+std::atomic<bool> frontend_active{false};
-+std::mutex request_mutex;
-+std::vector<int> weapon_requests;
- 
- }  // namespace
- 
-@@ -143,16 +161,149 @@ void SetMouseLookActive(bool active) {
-   mouse_look_active.store(active, std::memory_order_relaxed);
- }
- 
-+void SetVehicleContext(bool in_vehicle) {
-+  vehicle_context.store(in_vehicle, std::memory_order_relaxed);
-+}
-+
-+void SetInputContext(InputContext context) {
-+  input_context.store(int(context), std::memory_order_relaxed);
-+  vehicle_context.store(context != InputContext::kOnFoot && context != InputContext::kParachute &&
-+                            context != InputContext::kFrontend,
-+                        std::memory_order_relaxed);
-+}
-+
-+InputContext GetInputContext() {
-+  if (frontend_active.load(std::memory_order_relaxed)) return InputContext::kFrontend;
-+  return InputContext(input_context.load(std::memory_order_relaxed));
-+}
-+
-+InputContext GetGameplayContext() { return InputContext(input_context.load(std::memory_order_relaxed)); }
-+
-+void SetFrontendActive(bool active) { frontend_active.store(active, std::memory_order_relaxed); }
-+
-+int TakeWeaponRequest() {
-+  std::lock_guard lock(request_mutex);
-+  if (weapon_requests.empty()) return 0;
-+  int r = weapon_requests.front();
-+  weapon_requests.erase(weapon_requests.begin());
-+  return r;
-+}
-+
-+namespace {
-+void PushWeaponRequest(int r) {
-+  std::lock_guard lock(request_mutex);
-+  if (weapon_requests.size() < 8) weapon_requests.push_back(r);
-+}
-+
-+using rex::input::mnk::PadOutput;
-+constexpr int kOutCount = int(PadOutput::kCount);
-+
-+struct Bind {
-+  const char* keys;
-+  PadOutput out;
-+};
-+using O = PadOutput;
-+// Fallback when the title sets no bindings: GTA V on PC's default keys per input action, as the
-+// pad button the action has (docs.fivem.net/docs/game-references/controls).
-+constexpr Bind kSharedDefault[] = {
-+    {"V", O::kBack}, {"P,Escape", O::kStart}, {"Up,MMB", O::kDUp}, {"Alt,Z,Down", O::kDDown}, {"C", O::kR3},
-+    {"Return", O::kA}, {"Backspace", O::kB}, {"Delete", O::kY}, {"Left", O::kDLeft}, {"Right", O::kDRight},
-+};
-+constexpr Bind kFootDefault[] = {
-+    {"W", O::kLSUp}, {"S", O::kLSDown}, {"A", O::kLSLeft}, {"D", O::kLSRight}, {"Shift", O::kA},
-+    {"Space", O::kX}, {"F", O::kY}, {"LMB", O::kRT}, {"RMB", O::kLT}, {"R", O::kB}, {"Q", O::kRB},
-+    {"E", O::kDRight}, {"G", O::kDLeft}, {"Tab", O::kLB}, {"Control", O::kL3}, {"CapsLock", O::kBothSticks},
-+    {"WheelDown", O::kWeaponNext}, {"WheelUp", O::kWeaponPrevious},
-+};
-+
-+std::mutex binds_mutex;
-+struct RuntimeBind {
-+  std::string keys;
-+  int out;
-+};
-+// Index: InputContext, then kSharedTable.
-+constexpr int kSharedTable = int(rex::input::mnk::InputContext::kFrontend) + 1;
-+std::vector<RuntimeBind> context_binds[kSharedTable + 1];
-+bool binds_set[kSharedTable + 1] = {};
-+
-+std::atomic<float> mouse_scale[kSharedTable] = {};
-+std::atomic<bool> mouse_invert[kSharedTable] = {};
-+std::atomic<bool> mouse_options_set{false};
-+}  // namespace
-+
-+void SetContextBindings(int table, std::vector<std::pair<std::string, PadOutput>> binds) {
-+  if (table < 0 || table > kSharedTable) return;
-+  std::lock_guard lock(binds_mutex);
-+  auto& dst = context_binds[table];
-+  dst.clear();
-+  for (auto& [keys, out] : binds) dst.push_back({std::move(keys), int(out)});
-+  binds_set[table] = true;
-+}
-+
-+void SetMouseOptions(InputContext context, float scale, bool invert) {
-+  const int i = int(context);
-+  if (i < 0 || i >= kSharedTable) return;
-+  mouse_scale[i] = scale;
-+  mouse_invert[i] = invert;
-+  mouse_options_set = true;
-+}
-+
- bool IsMouseLookActive() {
-   return mouse_look_active.load(std::memory_order_relaxed);
- }
- 
- using rex::ui::VirtualKey;
- 
-+namespace {
-+std::atomic<MnkInputDriver*> g_driver{nullptr};
-+}  // namespace
-+
-+void InjectKey(uint16_t virtual_key, bool down) {
-+  if (auto* d = g_driver.load()) d->Inject(virtual_key, down);
-+}
-+void InjectMouseMotion(float dx, float dy) {
-+  if (auto* d = g_driver.load()) d->InjectMotion(dx, dy);
-+}
-+void InjectMouseWheel(int32_t delta) {
-+  if (auto* d = g_driver.load()) d->InjectWheel(delta);
-+}
-+void InjectFocus(bool focused) {
-+  if (auto* d = g_driver.load()) d->InjectFocusState(focused);
-+}
-+
-+void MnkInputDriver::Inject(uint16_t vk, bool down) {
-+  if (!IsEnabled()) return;
-+  std::lock_guard lock(state_mutex_);
-+  SetKeyState(vk, down);
-+}
-+void MnkInputDriver::InjectMotion(float dx, float dy) {
-+  if (!IsEnabled()) return;
-+  std::lock_guard lock(state_mutex_);
-+  mouse_dx_ += dx;
-+  mouse_dy_ += dy;
-+}
-+void MnkInputDriver::InjectWheel(int32_t delta) {
-+  if (!IsEnabled()) return;
-+  std::lock_guard lock(state_mutex_);
-+  wheel_accum_ += delta;
-+}
-+void MnkInputDriver::InjectFocusState(bool focused) {
-+  has_focus_ = focused;
-+  if (!focused) {
-+    std::lock_guard lock(state_mutex_);
-+    std::memset(key_down_, 0, sizeof(key_down_));
-+    mouse_dx_ = mouse_dy_ = 0.0f;
-+  }
-+}
-+
- MnkInputDriver::MnkInputDriver(rex::ui::Window* window, size_t window_z_order)
+-    return false;
+-  }
+-  rex::ui::VirtualKey vk = rex::ui::ParseVirtualKey(token);
+-  if (vk == rex::ui::VirtualKey::kNone) {
+-    return false;
+-  }
+-  uint16_t idx = static_cast<uint16_t>(vk);
+-  return idx < 256 && key_down[idx];
+-}
+-
+-std::atomic<bool> mouse_look_active{true};
+-
+-}  // namespace
+-
+-void SetMouseLookActive(bool active) {
+-  mouse_look_active.store(active, std::memory_order_relaxed);
+-}
+-
+-bool IsMouseLookActive() {
+-  return mouse_look_active.load(std::memory_order_relaxed);
+-}
+-
+-using rex::ui::VirtualKey;
+-
+-MnkInputDriver::MnkInputDriver(rex::ui::Window* window, size_t window_z_order)
 -    : InputDriver(window, window_z_order) {}
-+    : InputDriver(window, window_z_order) {
-+  g_driver = this;
-+}
- 
- MnkInputDriver::~MnkInputDriver() {
-+  MnkInputDriver* self = this;
-+  g_driver.compare_exchange_strong(self, nullptr);
-   // Detach handled by OnClosing; if window outlives the driver, clean up here.
-   DetachFromWindow();
- }
-@@ -275,50 +426,38 @@ X_RESULT MnkInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
-   std::lock_guard lock(state_mutex_);
- 
-   uint16_t buttons = 0;
+-
+-MnkInputDriver::~MnkInputDriver() {
+-  // Detach handled by OnClosing; if window outlives the driver, clean up here.
+-  DetachFromWindow();
+-}
+-
+-X_STATUS MnkInputDriver::Setup() {
+-  return X_STATUS_SUCCESS;
+-}
+-
+-void MnkInputDriver::OnWindowAvailable(rex::ui::Window* window) {
+-  if (window) {
+-    {
+-      std::lock_guard lock(state_mutex_);
+-      attached_window_ = window;
+-    }
+-    window->AddInputListener(this, window_z_order());
+-    window->AddListener(this);
+-  }
+-}
+-
+-void MnkInputDriver::OnClosing(rex::ui::UIEvent&) {
+-  DetachFromWindow();
+-}
+-
+-void MnkInputDriver::DetachFromWindow() {
+-  rex::ui::Window* window = attached_window_;
+-  if (!window) {
+-    return;
+-  }
+-  window->app_context().CallInUIThreadSynchronous([this, window] {
+-    // Detach first so nothing new is queued, then run out what already was.
+-    {
+-      std::lock_guard lock(state_mutex_);
+-      attached_window_ = nullptr;
+-    }
+-    if (mouse_capture_update_queued_.load(std::memory_order_relaxed)) {
+-      window->app_context().ExecutePendingFunctionsFromUIThread();
+-    }
+-    ReleaseMouseCaptureFromUIThread(window);
+-    window->RemoveInputListener(this);
+-    window->RemoveListener(this);
+-  });
+-}
+-
+-bool MnkInputDriver::IsEnabled() const {
+-  return REXCVAR_GET(mnk_mode);
+-}
+-
+-static bool IsBindPressed(const bool (&key_down)[256], const std::string& cvar_val) {
+-  const uint8_t live_mods = LiveModifiers(key_down);
+-  std::string_view rest(cvar_val);
+-  while (!rest.empty()) {
+-    size_t comma = rest.find(',');
+-    std::string_view token = rest.substr(0, comma);
+-    if (comma == std::string_view::npos) {
+-      rest = std::string_view();
+-    } else {
+-      rest.remove_prefix(comma + 1);
+-    }
+-    token = TrimSpaces(token);
+-    if (!token.empty() && TokenPressed(key_down, token, live_mods)) {
+-      return true;
+-    }
+-  }
+-  return false;
+-}
+-
+-void MnkInputDriver::EnumerateDevices(std::vector<DeviceInfo>& out) {
+-  // Disabled means no device at all, so it never occupies a guest user slot.
+-  if (!IsEnabled()) {
+-    return;
+-  }
+-  DeviceInfo info;
+-  info.id = kMnkDevice;
+-  info.name = "Keyboard and Mouse";
+-  info.synthetic = true;
+-  out.push_back(info);
+-}
+-
+-X_RESULT MnkInputDriver::GetDeviceCapabilities(DeviceId id, uint32_t flags,
+-                                               X_INPUT_CAPABILITIES* out_caps) {
+-  if (!IsEnabled() || id != kMnkDevice) {
+-    return X_ERROR_DEVICE_NOT_CONNECTED;
+-  }
+-  if (out_caps) {
+-    std::memset(out_caps, 0, sizeof(*out_caps));
+-    out_caps->type = 0x01;
+-    out_caps->sub_type = 0x01;
+-    out_caps->flags = 0;
+-    out_caps->gamepad.buttons = 0xFFFF;
+-    out_caps->gamepad.left_trigger = 0xFF;
+-    out_caps->gamepad.right_trigger = 0xFF;
+-    out_caps->gamepad.thumb_lx = static_cast<int16_t>(0x7FFF);
+-    out_caps->gamepad.thumb_ly = static_cast<int16_t>(0x7FFF);
+-    out_caps->gamepad.thumb_rx = static_cast<int16_t>(0x7FFF);
+-    out_caps->gamepad.thumb_ry = static_cast<int16_t>(0x7FFF);
+-    out_caps->vibration.left_motor_speed = 0xFFFF;
+-    out_caps->vibration.right_motor_speed = 0xFFFF;
+-  }
+-  return X_ERROR_SUCCESS;
+-}
+-
+-X_RESULT MnkInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
+-  if (!IsEnabled() || id != kMnkDevice) {
+-    return X_ERROR_DEVICE_NOT_CONNECTED;
+-  }
+-
+-  // Mouse look is opt in. Without this gate, keyboard input alone would hide
+-  // and lock the cursor, breaking the ImGui overlays.
+-  QueueMouseCaptureUpdate(IsEnabled() && REXCVAR_GET(mnk_mouse) && IsMouseLookActive() &&
+-                          has_focus_ && is_active());
+-
+-  if (!is_active() || !has_focus_) {
+-    if (out_state) {
+-      std::memset(out_state, 0, sizeof(*out_state));
+-      out_state->packet_number = packet_number_;
+-    }
+-    return X_ERROR_SUCCESS;
+-  }
+-
+-  std::lock_guard lock(state_mutex_);
+-
+-  uint16_t buttons = 0;
 -  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_a)))
 -    buttons |= X_INPUT_GAMEPAD_A;
 -  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_b)))
@@ -4653,9 +4513,8 @@ index 3f9422d..9ff8c4a 100644
 -  uint8_t lt = IsBindPressed(key_down_, REXCVAR_GET(keybind_left_trigger)) ? 0xFF : 0;
 -  uint8_t rt = IsBindPressed(key_down_, REXCVAR_GET(keybind_right_trigger)) ? 0xFF : 0;
 -
-+  uint8_t lt = 0, rt = 0;
-   int32_t lx = 0;
-   int32_t ly = 0;
+-  int32_t lx = 0;
+-  int32_t ly = 0;
 -  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_lstick_left)))
 -    lx -= INT16_MAX;
 -  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_lstick_right)))
@@ -4664,274 +4523,266 @@ index 3f9422d..9ff8c4a 100644
 -    ly += INT16_MAX;
 -  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_lstick_down)))
 -    ly -= INT16_MAX;
-+  if (REXCVAR_GET(mnk_pc_layout)) {
-+    MapPcLayout(&buttons, &lt, &rt, &lx, &ly);
-+  } else {
-+    auto pressed = [&](const std::string& bind) { return IsBindPressed(key_down_, bind); };
-+    auto set = [&](bool on, uint16_t bit) {
-+      if (on) buttons |= bit;
-+    };
-+    set(pressed(REXCVAR_GET(keybind_a)), X_INPUT_GAMEPAD_A);
-+    set(pressed(REXCVAR_GET(keybind_b)), X_INPUT_GAMEPAD_B);
-+    set(pressed(REXCVAR_GET(keybind_x)), X_INPUT_GAMEPAD_X);
-+    set(pressed(REXCVAR_GET(keybind_y)), X_INPUT_GAMEPAD_Y);
-+    set(pressed(REXCVAR_GET(keybind_left_shoulder)), X_INPUT_GAMEPAD_LEFT_SHOULDER);
-+    set(pressed(REXCVAR_GET(keybind_right_shoulder)), X_INPUT_GAMEPAD_RIGHT_SHOULDER);
-+    set(pressed(REXCVAR_GET(keybind_lstick_press)), X_INPUT_GAMEPAD_LEFT_THUMB);
-+    set(pressed(REXCVAR_GET(keybind_rstick_press)), X_INPUT_GAMEPAD_RIGHT_THUMB);
-+    set(pressed(REXCVAR_GET(keybind_back)), X_INPUT_GAMEPAD_BACK);
-+    set(pressed(REXCVAR_GET(keybind_start)), X_INPUT_GAMEPAD_START);
-+    set(pressed(REXCVAR_GET(keybind_guide)), X_INPUT_GAMEPAD_GUIDE);
-+    set(pressed(REXCVAR_GET(keybind_dpad_up)), X_INPUT_GAMEPAD_DPAD_UP);
-+    set(pressed(REXCVAR_GET(keybind_dpad_down)), X_INPUT_GAMEPAD_DPAD_DOWN);
-+    set(pressed(REXCVAR_GET(keybind_dpad_left)), X_INPUT_GAMEPAD_DPAD_LEFT);
-+    set(pressed(REXCVAR_GET(keybind_dpad_right)), X_INPUT_GAMEPAD_DPAD_RIGHT);
-+    lt = pressed(REXCVAR_GET(keybind_left_trigger)) ? 0xFF : 0;
-+    rt = pressed(REXCVAR_GET(keybind_right_trigger)) ? 0xFF : 0;
-+    if (pressed(REXCVAR_GET(keybind_lstick_left))) lx -= INT16_MAX;
-+    if (pressed(REXCVAR_GET(keybind_lstick_right))) lx += INT16_MAX;
-+    if (pressed(REXCVAR_GET(keybind_lstick_up))) ly += INT16_MAX;
-+    if (pressed(REXCVAR_GET(keybind_lstick_down))) ly -= INT16_MAX;
-+  }
- 
-   int32_t rx = 0;
-   int32_t ry = 0;
-@@ -331,11 +470,34 @@ X_RESULT MnkInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
-   if (IsBindPressed(key_down_, REXCVAR_GET(keybind_rstick_down)))
-     ry -= INT16_MAX;
- 
-+  ry += rs_pulse_y_;
-+  rx += rs_pulse_x_;
-+  rs_pulse_y_ = rs_pulse_x_ = 0;
-+  if (switch_stick_x_ || switch_stick_y_) {
-+    rx = switch_stick_x_, ry = switch_stick_y_;
-+    mouse_dx_ = mouse_dy_ = 0.0f;
-+    mouse_stick_.Reset();
-+  }
-+  const auto mouse_now = std::chrono::steady_clock::now();
-+  const double mouse_seconds = std::chrono::duration<double>(mouse_now - mouse_polled_).count();
-+  mouse_polled_ = mouse_now;
-   if (REXCVAR_GET(mnk_mouse) && IsMouseLookActive()) {
-     double sensitivity = REXCVAR_GET(mnk_sensitivity);
+-
+-  int32_t rx = 0;
+-  int32_t ry = 0;
+-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_rstick_left)))
+-    rx -= INT16_MAX;
+-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_rstick_right)))
+-    rx += INT16_MAX;
+-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_rstick_up)))
+-    ry += INT16_MAX;
+-  if (IsBindPressed(key_down_, REXCVAR_GET(keybind_rstick_down)))
+-    ry -= INT16_MAX;
+-
+-  if (REXCVAR_GET(mnk_mouse) && IsMouseLookActive()) {
+-    double sensitivity = REXCVAR_GET(mnk_sensitivity);
 -    constexpr double kBaseScale = 200.0;
 -    rx += static_cast<int32_t>(double(mouse_dx_) * sensitivity * kBaseScale);
 -    ry += static_cast<int32_t>(double(-mouse_dy_) * sensitivity * kBaseScale);
-+    double invert = 1.0;
-+    if (mouse_options_set) {  // the title's per-context scale and invert (PC: on foot, driving, ...)
-+      const int c = int(GetInputContext());
-+      if (c >= 0 && c < kSharedTable) {
-+        const float scale = mouse_scale[c];
-+        if (scale > 0.0f) sensitivity *= scale;
-+        if (mouse_invert[c]) invert = -1.0;
-+      }
-+    }
-+    mouse_stick_.Update(double(mouse_dx_) * sensitivity, double(-mouse_dy_) * sensitivity * invert,
-+                        mouse_seconds);
-+    rx += mouse_stick_.x();
-+    ry += mouse_stick_.y();
-+  } else {
-+    mouse_stick_.Reset();
-   }
-   // Drained unconditionally: deltas keep accumulating in OnMouseMove while the
-   // mouse is off, and toggling it on would otherwise dump the whole backlog
-@@ -558,6 +720,130 @@ void MnkInputDriver::OnMouseMove(rex::ui::MouseEvent& e) {
-   }
- }
- 
-+void MnkInputDriver::OnMouseWheel(rex::ui::MouseEvent& e) {
-+  if (!IsEnabled() || !has_focus_)
-+    return;
-+  std::lock_guard lock(state_mutex_);
-+  wheel_accum_ += e.scroll_y();
-+}
-+
-+// state_mutex_ held (GetDeviceState). The PC game's key for each action in the current context,
-+// as the pad button that action has on the console (tables above); the mouse wheel and the
-+// number keys become what they do on PC (weapon selection by the title, zoom, scrolling).
-+// state_mutex_ held (GetDeviceState). The title's bindings for the current context (key -> pad
-+// output of the same game action) plus the shared ones; the mouse wheel is two keys (WheelUp,
-+// WheelDown) held for one poll per detent. Outputs past the pad's are actions the title performs
-+// (weapon selection) or short presses (vehicle weapon, scrolling) and character switches.
-+void MnkInputDriver::MapPcLayout(uint16_t* buttons, uint8_t* lt, uint8_t* rt, int32_t* lx, int32_t* ly) {
-+  using Clock = std::chrono::steady_clock;
-+  const auto now = Clock::now();
-+  const InputContext context = GetInputContext();
-+
-+  // One wheel detent per poll, as the WheelUp / WheelDown pseudo keys.
-+  constexpr int32_t kDetent = int32_t(rex::ui::MouseEvent::kScrollPerDetent);  // unsigned in ui_event.h
-+  key_down_[kWheelUpKey] = key_down_[kWheelDownKey] = false;
-+  if (wheel_accum_ >= kDetent) {
-+    wheel_accum_ -= kDetent;
-+    key_down_[kWheelUpKey] = true;
-+  } else if (wheel_accum_ <= -kDetent) {
-+    wheel_accum_ += kDetent;
-+    key_down_[kWheelDownKey] = true;
-+  }
-+  const bool wheel = key_down_[kWheelUpKey] || key_down_[kWheelDownKey];
-+
-+  bool out[kOutCount] = {};
-+  int table_index = int(context);
-+  {
-+    std::lock_guard lock(binds_mutex);
-+    auto apply_runtime = [&](int t) {
-+      for (const auto& b : context_binds[t])
-+        if (IsBindPressed(key_down_, b.keys)) out[b.out] = true;
-+    };
-+    auto apply_default = [&](const Bind* table, size_t count) {
-+      for (size_t i = 0; i < count; ++i)
-+        if (IsBindPressed(key_down_, table[i].keys)) out[int(table[i].out)] = true;
-+    };
-+    if (binds_set[table_index]) apply_runtime(table_index);
-+    else if (context == InputContext::kOnFoot) apply_default(kFootDefault, std::size(kFootDefault));
-+    if (context != InputContext::kFrontend) {
-+      if (binds_set[kSharedTable]) apply_runtime(kSharedTable);
-+      else apply_default(kSharedDefault, std::size(kSharedDefault));
-+    }
-+  }
-+
-+  // PC behaviour of the wheel beyond the plain bindings: in the open weapon wheel it steps through
-+  // the slot (pad: D-pad), while aiming it zooms the scope (pad: left stick).
-+  if (wheel && context == InputContext::kOnFoot) {
-+    const bool up = key_down_[kWheelUpKey];
-+    if (out[int(O::kLB)]) {
-+      out[int(O::kWeaponNext)] = out[int(O::kWeaponPrevious)] = false;
-+      pulse_until_[int(up ? O::kDLeft : O::kDRight)] = now + std::chrono::milliseconds(80);
-+    } else if (out[int(O::kLT)]) {
-+      out[int(O::kWeaponNext)] = out[int(O::kWeaponPrevious)] = false;
-+      pulse_until_[int(up ? O::kLSUp : O::kLSDown)] = now + std::chrono::milliseconds(80);
-+    }
-+  }
-+
-+  // Edge-triggered outputs: on the press only.
-+  auto pressed_now = [&](O o) {
-+    const int i = int(o);
-+    const bool fire = out[i] && !special_down_[i];
-+    special_down_[i] = out[i];
-+    return fire;
-+  };
-+  if (pressed_now(O::kWeaponNext)) PushWeaponRequest(kWeaponNext);
-+  if (pressed_now(O::kWeaponPrevious)) PushWeaponRequest(kWeaponPrevious);
-+  for (int k = 0; k < 9; ++k)
-+    if (pressed_now(O(int(O::kWeaponUnarmed) + k))) PushWeaponRequest(k + 1);
-+  if (pressed_now(O::kVehicleWeaponNext)) pulse_until_[int(O::kX)] = now + std::chrono::milliseconds(80);
-+  if (pressed_now(O::kAircraftWeaponNext)) pulse_until_[int(O::kDLeft)] = now + std::chrono::milliseconds(80);
-+  if (pressed_now(O::kScrollUp)) rs_pulse_y_ += INT16_MAX;
-+  if (pressed_now(O::kScrollDown)) rs_pulse_y_ -= INT16_MAX;
-+  for (int k = 0; k < 3; ++k)
-+    if (pressed_now(O(int(O::kSwitchMichael) + k)) && switch_start_ == decltype(switch_start_){}) {
-+      switch_target_ = k;
-+      switch_start_ = now;
-+    }
-+  for (int i = 0; i < kOutCount; ++i)
-+    if (pulse_until_[i] > now) out[i] = true;
-+
-+  // The console's switch: hold D-pad down (character wheel), push the right stick at the character
-+  // (Michael left, Franklin up, Trevor right), let go.
-+  if (switch_start_ != decltype(switch_start_){}) {
-+    const auto t = now - switch_start_;
-+    if (t < std::chrono::milliseconds(300)) {
-+      out[int(O::kDDown)] = true;
-+    } else if (t < std::chrono::milliseconds(600)) {
-+      out[int(O::kDDown)] = true;
-+      switch_stick_x_ = switch_target_ == 0 ? -INT16_MAX : switch_target_ == 2 ? INT16_MAX : 0;
-+      switch_stick_y_ = switch_target_ == 1 ? INT16_MAX : 0;
-+    } else if (t < std::chrono::milliseconds(700)) {
-+      switch_stick_x_ = switch_stick_y_ = 0;  // released
-+    } else {
-+      switch_start_ = {};
-+    }
-+  }
-+
-+  const uint16_t bits[] = {X_INPUT_GAMEPAD_A, X_INPUT_GAMEPAD_B, X_INPUT_GAMEPAD_X, X_INPUT_GAMEPAD_Y,
-+                           X_INPUT_GAMEPAD_LEFT_SHOULDER, X_INPUT_GAMEPAD_RIGHT_SHOULDER,
-+                           X_INPUT_GAMEPAD_LEFT_THUMB, X_INPUT_GAMEPAD_RIGHT_THUMB, X_INPUT_GAMEPAD_BACK,
-+                           X_INPUT_GAMEPAD_START, X_INPUT_GAMEPAD_DPAD_UP, X_INPUT_GAMEPAD_DPAD_DOWN,
-+                           X_INPUT_GAMEPAD_DPAD_LEFT, X_INPUT_GAMEPAD_DPAD_RIGHT};
-+  for (int i = int(O::kA); i <= int(O::kDRight); ++i)
-+    if (out[i]) *buttons |= bits[i];
-+  if (out[int(O::kBothSticks)]) *buttons |= X_INPUT_GAMEPAD_LEFT_THUMB | X_INPUT_GAMEPAD_RIGHT_THUMB;
-+  *lt = out[int(O::kLT)] ? 0xFF : 0;
-+  *rt = out[int(O::kRT)] ? 0xFF : 0;
-+  if (out[int(O::kLSLeft)]) *lx -= INT16_MAX;
-+  if (out[int(O::kLSRight)]) *lx += INT16_MAX;
-+  if (out[int(O::kLSUp)]) *ly += INT16_MAX;
-+  if (out[int(O::kLSDown)]) *ly -= INT16_MAX;
-+  if (out[int(O::kRSUp)]) rs_pulse_y_ += INT16_MAX;
-+  if (out[int(O::kRSDown)]) rs_pulse_y_ -= INT16_MAX;
-+  if (out[int(O::kRSLeft)]) rs_pulse_x_ -= INT16_MAX;
-+  if (out[int(O::kRSRight)]) rs_pulse_x_ += INT16_MAX;
-+}
-+
- void MnkInputDriver::OnLostFocus(rex::ui::UISetupEvent&) {
-   has_focus_ = false;
-   // Withdraw the request too, or an update queued before the focus loss grabs
-diff --git a/src/input/pad_remap.cpp b/src/input/pad_remap.cpp
-new file mode 100644
-index 0000000..3b0e869
---- /dev/null
-+++ b/src/input/pad_remap.cpp
-@@ -0,0 +1,61 @@
-+/**
-+ * @file        input/pad_remap.cpp
-+ * @brief       Remapping of real controllers' buttons and triggers.
-+ */
-+#include <rex/input/pad_remap.h>
-+
-+#include <algorithm>
-+#include <atomic>
-+#include <mutex>
-+
-+namespace rex::input {
-+namespace {
-+std::mutex g_mutex;
-+std::array<uint8_t, kPadControlCount> g_map = {};
-+std::atomic<bool> g_active{false};
-+
-+constexpr uint16_t kBits[] = {X_INPUT_GAMEPAD_A, X_INPUT_GAMEPAD_B, X_INPUT_GAMEPAD_X, X_INPUT_GAMEPAD_Y,
-+                              X_INPUT_GAMEPAD_LEFT_SHOULDER, X_INPUT_GAMEPAD_RIGHT_SHOULDER,
-+                              X_INPUT_GAMEPAD_LEFT_THUMB, X_INPUT_GAMEPAD_RIGHT_THUMB, X_INPUT_GAMEPAD_BACK,
-+                              X_INPUT_GAMEPAD_START, X_INPUT_GAMEPAD_DPAD_UP, X_INPUT_GAMEPAD_DPAD_DOWN,
-+                              X_INPUT_GAMEPAD_DPAD_LEFT, X_INPUT_GAMEPAD_DPAD_RIGHT};
-+}  // namespace
-+
-+void SetPadRemap(const std::array<uint8_t, kPadControlCount>& map) {
-+  std::lock_guard lock(g_mutex);
-+  g_map = map;
-+  bool identity = true;
-+  for (int i = 0; i < kPadControlCount; ++i)
-+    if (map[i] != i) identity = false;
-+  g_active = !identity;
-+}
-+
-+void ApplyPadRemap(X_INPUT_STATE& state) {
-+  if (!g_active.load(std::memory_order_relaxed)) return;
-+  std::array<uint8_t, kPadControlCount> map;
-+  {
-+    std::lock_guard lock(g_mutex);
-+    map = g_map;
-+  }
-+  X_INPUT_GAMEPAD& in = state.gamepad;
-+  uint8_t value[kPadControlCount] = {};
-+  for (int i = 0; i < kPadDRight + 1; ++i) value[i] = (in.buttons & kBits[i]) ? 0xFF : 0;
-+  value[kPadLT] = in.left_trigger;
-+  value[kPadRT] = in.right_trigger;
-+  uint16_t buttons = in.buttons;  // the guide button is not remappable
-+  for (uint16_t bit : kBits) buttons &= uint16_t(~bit);
-+  uint8_t lt = 0, rt = 0;
-+  for (int i = 0; i < kPadControlCount; ++i) {
-+    const uint8_t v = value[i];
-+    if (!v) continue;
-+    const uint8_t to = map[i] < kPadControlCount ? map[i] : uint8_t(i);
-+    if (to == kPadLT) lt = std::max(lt, v);
-+    else if (to == kPadRT) rt = std::max(rt, v);
-+    else if (v > 0x40) buttons |= kBits[to];  // a trigger as a button: past a third of its travel
-+  }
-+  in.buttons = buttons;
-+  in.left_trigger = lt;
-+  in.right_trigger = rt;
-+}
-+
-+}  // namespace rex::input
+-  }
+-  // Drained unconditionally: deltas keep accumulating in OnMouseMove while the
+-  // mouse is off, and toggling it on would otherwise dump the whole backlog
+-  // into one frame as a camera snap.
+-  mouse_dx_ = 0.0f;
+-  mouse_dy_ = 0.0f;
+-
+-  auto clamp16 = [](int32_t v) -> int16_t {
+-    return static_cast<int16_t>(std::clamp(v, (int32_t)INT16_MIN, (int32_t)INT16_MAX));
+-  };
+-
+-  packet_number_++;
+-
+-  if (out_state) {
+-    out_state->packet_number = packet_number_;
+-    out_state->gamepad.buttons = buttons;
+-    out_state->gamepad.left_trigger = lt;
+-    out_state->gamepad.right_trigger = rt;
+-    out_state->gamepad.thumb_lx = clamp16(lx);
+-    out_state->gamepad.thumb_ly = clamp16(ly);
+-    out_state->gamepad.thumb_rx = clamp16(rx);
+-    out_state->gamepad.thumb_ry = clamp16(ry);
+-  }
+-  return X_ERROR_SUCCESS;
+-}
+-
+-X_RESULT MnkInputDriver::SetDeviceVibration(DeviceId id, X_INPUT_VIBRATION* vibration) {
+-  if (!IsEnabled() || id != kMnkDevice) {
+-    return X_ERROR_DEVICE_NOT_CONNECTED;
+-  }
+-  return X_ERROR_SUCCESS;
+-}
+-
+-X_RESULT MnkInputDriver::GetDeviceKeystroke(DeviceId id, uint32_t flags,
+-                                            X_INPUT_KEYSTROKE* out_keystroke) {
+-  if (!IsEnabled() || id != kMnkDevice) {
+-    return X_ERROR_DEVICE_NOT_CONNECTED;
+-  }
+-  std::lock_guard lock(state_mutex_);
+-  if (keystroke_queue_.empty()) {
+-    return X_ERROR_EMPTY;
+-  }
+-  if (out_keystroke) {
+-    *out_keystroke = keystroke_queue_.front();
+-  }
+-  keystroke_queue_.pop();
+-  return X_ERROR_SUCCESS;
+-}
+-
+-void MnkInputDriver::EnqueueKeystroke(uint16_t vk_pad, bool down) {
+-  X_INPUT_KEYSTROKE ks = {};
+-  ks.virtual_key = vk_pad;
+-  ks.unicode = 0;
+-  ks.flags = down ? X_INPUT_KEYSTROKE_KEYDOWN : X_INPUT_KEYSTROKE_KEYUP;
+-  // InputSystem stamps the guest user this device is assigned to.
+-  ks.user_index = 0;
+-  ks.hid_code = 0;
+-  keystroke_queue_.push(ks);
+-}
+-
+-void MnkInputDriver::QueueMouseCaptureUpdate(bool should_capture) {
+-  mouse_capture_requested_.store(should_capture, std::memory_order_relaxed);
+-  bool already_queued = false;
+-  if (!mouse_capture_update_queued_.compare_exchange_strong(already_queued, true)) {
+-    return;
+-  }
+-  std::lock_guard lock(state_mutex_);
+-  if (!attached_window_) {
+-    mouse_capture_update_queued_.store(false, std::memory_order_relaxed);
+-    return;
+-  }
+-  // Deferred, not CallInUIThread: running inline would re-enter state_mutex_.
+-  attached_window_->app_context().CallInUIThreadDeferred([this] {
+-    mouse_capture_update_queued_.store(false, std::memory_order_relaxed);
+-    ApplyMouseCaptureFromUIThread();
+-  });
+-}
+-
+-void MnkInputDriver::ApplyMouseCaptureFromUIThread() {
+-  rex::ui::Window* window = attached_window_;
+-  if (!window) {
+-    return;
+-  }
+-  bool should_capture = mouse_capture_requested_.load(std::memory_order_relaxed);
+-  if (should_capture == mouse_captured_) {
+-    return;
+-  }
+-  if (!should_capture) {
+-    ReleaseMouseCaptureFromUIThread(window);
+-    return;
+-  }
+-  mouse_captured_ = true;
+-  precapture_cursor_visibility_ = window->GetCursorVisibility();
+-  window->SetCursorVisibility(rex::ui::Window::CursorVisibility::kHidden);
+-  window->CaptureMouse();
+-  relative_mouse_mode_ = window->SetRelativeMouseMode(true);
+-  if (!relative_mouse_mode_) {
+-    REXLOG_WARN("Pointer lock unavailable, mouse look falls back to recentering the cursor");
+-  }
+-  // Reset deltas to avoid a spike on capture start
+-  std::lock_guard lock(state_mutex_);
+-  mouse_dx_ = 0.0f;
+-  mouse_dy_ = 0.0f;
+-}
+-
+-void MnkInputDriver::ReleaseMouseCaptureFromUIThread(rex::ui::Window* window) {
+-  if (!mouse_captured_) {
+-    return;
+-  }
+-  mouse_captured_ = false;
+-  window->SetCursorVisibility(precapture_cursor_visibility_);
+-  window->SetRelativeMouseMode(false);
+-  relative_mouse_mode_ = false;
+-  window->ReleaseMouse();
+-}
+-
+-void MnkInputDriver::RecenterCursorFromUIThread(int32_t x, int32_t y) {
+-  rex::ui::Window* window = attached_window_;
+-  if (!window) {
+-    return;
+-  }
+-  int32_t width = int32_t(window->GetActualPhysicalWidth());
+-  int32_t height = int32_t(window->GetActualPhysicalHeight());
+-  if (width <= 0 || height <= 0) {
+-    return;
+-  }
+-  // Only once the pointer has drifted well off the middle, to keep warps rare.
+-  if (std::abs(x - width / 2) < width / 4 && std::abs(y - height / 2) < height / 4) {
+-    return;
+-  }
+-  int32_t center_x = 0;
+-  int32_t center_y = 0;
+-  if (window->WarpMouseToCenter(center_x, center_y)) {
+-    prev_mouse_x_ = center_x;
+-    prev_mouse_y_ = center_y;
+-  }
+-}
+-
+-void MnkInputDriver::SetKeyState(uint16_t vk, bool down) {
+-  if (vk < 256) {
+-    key_down_[vk] = down;
+-  }
+-}
+-
+-void MnkInputDriver::OnKeyDown(rex::ui::KeyEvent& e) {
+-  if (!IsEnabled() || !has_focus_)
+-    return;
+-  std::lock_guard lock(state_mutex_);
+-  uint16_t vk = static_cast<uint16_t>(e.virtual_key());
+-  SetKeyState(vk, true);
+-}
+-
+-void MnkInputDriver::OnKeyUp(rex::ui::KeyEvent& e) {
+-  if (!IsEnabled())
+-    return;
+-  std::lock_guard lock(state_mutex_);
+-  uint16_t vk = static_cast<uint16_t>(e.virtual_key());
+-  SetKeyState(vk, false);
+-}
+-
+-void MnkInputDriver::OnMouseDown(rex::ui::MouseEvent& e) {
+-  if (!IsEnabled() || !has_focus_)
+-    return;
+-  std::lock_guard lock(state_mutex_);
+-  switch (e.button()) {
+-    case rex::ui::MouseEvent::Button::kLeft:
+-      SetKeyState(static_cast<uint16_t>(VirtualKey::kLButton), true);
+-      break;
+-    case rex::ui::MouseEvent::Button::kRight:
+-      SetKeyState(static_cast<uint16_t>(VirtualKey::kRButton), true);
+-      break;
+-    case rex::ui::MouseEvent::Button::kMiddle:
+-      SetKeyState(static_cast<uint16_t>(VirtualKey::kMButton), true);
+-      break;
+-    default:
+-      break;
+-  }
+-}
+-
+-void MnkInputDriver::OnMouseUp(rex::ui::MouseEvent& e) {
+-  if (!IsEnabled())
+-    return;
+-  std::lock_guard lock(state_mutex_);
+-  switch (e.button()) {
+-    case rex::ui::MouseEvent::Button::kLeft:
+-      SetKeyState(static_cast<uint16_t>(VirtualKey::kLButton), false);
+-      break;
+-    case rex::ui::MouseEvent::Button::kRight:
+-      SetKeyState(static_cast<uint16_t>(VirtualKey::kRButton), false);
+-      break;
+-    case rex::ui::MouseEvent::Button::kMiddle:
+-      SetKeyState(static_cast<uint16_t>(VirtualKey::kMButton), false);
+-      break;
+-    default:
+-      break;
+-  }
+-}
+-
+-void MnkInputDriver::OnMouseMove(rex::ui::MouseEvent& e) {
+-  if (!IsEnabled() || !has_focus_)
+-    return;
+-  int32_t x = e.x();
+-  int32_t y = e.y();
+-  {
+-    std::lock_guard lock(state_mutex_);
+-    if (relative_mouse_mode_) {
+-      // The pointer is locked, so the absolute position no longer moves.
+-      mouse_dx_ += e.dx();
+-      mouse_dy_ += e.dy();
+-    } else {
+-      mouse_dx_ += float(x - prev_mouse_x_);
+-      mouse_dy_ += float(y - prev_mouse_y_);
+-    }
+-  }
+-  prev_mouse_x_ = x;
+-  prev_mouse_y_ = y;
+-  // Without a pointer lock the cursor still has to be kept off the edges.
+-  if (mouse_captured_ && !relative_mouse_mode_) {
+-    RecenterCursorFromUIThread(x, y);
+-  }
+-}
+-
+-void MnkInputDriver::OnLostFocus(rex::ui::UISetupEvent&) {
+-  has_focus_ = false;
+-  // Withdraw the request too, or an update queued before the focus loss grabs
+-  // the cursor straight back.
+-  mouse_capture_requested_.store(false, std::memory_order_relaxed);
+-  {
+-    std::lock_guard lock(state_mutex_);
+-    std::memset(key_down_, 0, sizeof(key_down_));
+-    mouse_dx_ = 0.0f;
+-    mouse_dy_ = 0.0f;
+-  }
+-  if (attached_window_) {
+-    ReleaseMouseCaptureFromUIThread(attached_window_);
+-  }
+-}
+-
+-void MnkInputDriver::OnGotFocus(rex::ui::UISetupEvent&) {
+-  has_focus_ = true;
+-}
+-
+-}  // namespace rex::input::mnk
 diff --git a/src/input/sdl/sdl_input_driver.cpp b/src/input/sdl/sdl_input_driver.cpp
 index c7c440d..95eaccf 100644
 --- a/src/input/sdl/sdl_input_driver.cpp
@@ -4964,25 +4815,6 @@ index c7c440d..95eaccf 100644
    bool is_queued = false;
    sdl_pumpevents_queued_.compare_exchange_strong(is_queued, true);
    if (!is_queued) {
-diff --git a/src/kernel/xam/apps/xmp_app.cpp b/src/kernel/xam/apps/xmp_app.cpp
-index a5e9088..c5684d9 100644
---- a/src/kernel/xam/apps/xmp_app.cpp
-+++ b/src/kernel/xam/apps/xmp_app.cpp
-@@ -36,12 +36,8 @@ XmpApp::XmpApp(KernelState* kernel_state)
-       next_song_handle_(1) {}
- 
- X_HRESULT XmpApp::XMPGetStatus(uint32_t state_ptr) {
--  if (!XThread::GetCurrentThread()->main_thread()) {
--    // Some stupid games will hammer this on a thread - induce a delay
--    // here to keep from starving real threads.
--    rex::thread::Sleep(std::chrono::milliseconds(1));
--  }
--
-+  // No delay here (Xenia slept 1 ms off the main thread, for games that poll this in a loop): GTA V
-+  // calls it every frame from a worker its main thread waits on, so the sleep was in every frame.
-   REXKRNL_TRACE("XMPGetStatus({:08X})", state_ptr);
-   memory::store_and_swap<uint32_t>(memory_->TranslateVirtual(state_ptr),
-                                    static_cast<uint32_t>(state_));
 diff --git a/src/kernel/xam/xam_info.cpp b/src/kernel/xam/xam_info.cpp
 index 1fda053..7c65432 100644
 --- a/src/kernel/xam/xam_info.cpp
@@ -5405,7 +5237,7 @@ index db830e4..f053f2a 100644
    bool success = semaphore_->Release(release_count, &previous_count);
    if (out_previous_count) {
 diff --git a/src/system/xthread.cpp b/src/system/xthread.cpp
-index 77bce25..1382395 100644
+index 77bce25..9da5c3f 100644
 --- a/src/system/xthread.cpp
 +++ b/src/system/xthread.cpp
 @@ -37,6 +37,41 @@
@@ -5529,23 +5361,15 @@ index 77bce25..1382395 100644
  }
  
  void XThread::SetAffinity(uint32_t affinity) {
-@@ -899,8 +965,14 @@ void XThread::SetActiveCpu(uint8_t cpu_index) {
-       thread_->set_affinity_mask(uint64_t(1) << cpu_index);
-     }
+@@ -901,6 +967,7 @@ void XThread::SetActiveCpu(uint8_t cpu_index) {
    } else {
--    REXSYS_WARN("Too few processor cores - scheduling will be wonky");
-+    // Once: it was logged on every CPU switch (~40,000 lines in a minute on a 4-thread laptop,
-+    // writing the log on the machines with the least CPU to spare; #111).
-+    static std::atomic<bool> warned{false};
-+    if (!warned.exchange(true))
-+      REXSYS_WARN("Too few processor cores ({} logical processors, the Xbox 360 has 6) - scheduling will be wonky",
-+                  rex::thread::logical_processor_count());
+     REXSYS_WARN("Too few processor cores - scheduling will be wonky");
    }
 +  RefreshHostName(thread_.get(), thread_name_, handle(), cpu_index, priority_);
  }
  
  bool XThread::GetTLSValue(uint32_t slot, uint32_t* value_out) {
-@@ -1025,8 +1097,33 @@ X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable, uint64_t in
+@@ -1025,8 +1092,33 @@ X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable, uint64_t in
      }
    } else {
      if (timeout_ms == 0) {
@@ -5633,98 +5457,6 @@ index b94fe9e..b112566 100644
    } else if (!graphics_system) {
      // Detached mode: the app brings its own renderer and drives its own paint
      // loop. ReXApp owns the returned drawer via immediate_drawer_.
-diff --git a/src/ui/surface_android.cpp b/src/ui/surface_android.cpp
-new file mode 100644
-index 0000000..913511e
---- /dev/null
-+++ b/src/ui/surface_android.cpp
-@@ -0,0 +1,28 @@
-+/**
-+ * @file        rex/ui/surface_android.cpp
-+ * @brief       Android ANativeWindow surface
-+ *
-+ * @license     BSD 3-Clause License
-+ *              See LICENSE file in the project root for full license text.
-+ */
-+
-+#include <rex/ui/surface_android.h>
-+
-+#include <android/native_window.h>
-+
-+namespace rex {
-+namespace ui {
-+
-+bool AndroidNativeWindowSurface::GetSizeImpl(uint32_t& width_out, uint32_t& height_out) const {
-+  int width = ANativeWindow_getWidth(window_);
-+  int height = ANativeWindow_getHeight(window_);
-+  if (width <= 0 || height <= 0) {
-+    return false;
-+  }
-+  width_out = uint32_t(width);
-+  height_out = uint32_t(height);
-+  return true;
-+}
-+
-+}  // namespace ui
-+}  // namespace rex
-diff --git a/src/ui/vulkan/vulkan_device.cpp b/src/ui/vulkan/vulkan_device.cpp
-index 8197bb4..1634367 100644
---- a/src/ui/vulkan/vulkan_device.cpp
-+++ b/src/ui/vulkan/vulkan_device.cpp
-@@ -10,6 +10,7 @@
-  */
- 
- #include <algorithm>
-+#include <cstdlib>
- #include <cstring>
- #include <string>
- #include <unordered_map>
-@@ -26,9 +27,12 @@ REXCVAR_DEFINE_BOOL(vulkan_require_fragment_stores_and_atomics, true, "UI/Vulkan
-                     "Deprecated and ignored for parity; fragmentStoresAndAtomics is always "
-                     "required for Vulkan GPU emulation")
-     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
--REXCVAR_DEFINE_BOOL(vulkan_require_vertex_pipeline_stores_and_atomics, true, "UI/Vulkan",
--                    "Deprecated and ignored for parity; vertexPipelineStoresAndAtomics is always "
--                    "required for Vulkan GPU emulation")
-+// Off on Android: Mali GPUs (G52, G615, ...) do not have it (GTA V #59), and the game draws with its
-+// native renderer there; the emulated GPU only needs it for memory exports from vertex shaders,
-+// which then fail per draw. REX_VULKAN_HIDE_VERTEX_STORES=1 hides the feature (tests on a desktop).
-+REXCVAR_DEFINE_BOOL(vulkan_require_vertex_pipeline_stores_and_atomics, !REX_PLATFORM_ANDROID, "UI/Vulkan",
-+                    "Refuse Vulkan devices without vertexPipelineStoresAndAtomics (memory exports from "
-+                    "vertex shaders in GPU emulation)")
-     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
- // Apple Silicon / MoltenVK does not expose geometryShader or fillModeNonSolid;
- // default both to false on macOS so the device can still be selected.
-@@ -91,6 +95,8 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
- 
-   VkPhysicalDeviceFeatures supported_features = {};
-   ifn.vkGetPhysicalDeviceFeatures(physical_device, &supported_features);
-+  if (const char* hide = std::getenv("REX_VULKAN_HIDE_VERTEX_STORES"); hide && *hide == '1')
-+    supported_features.vertexPipelineStoresAndAtomics = VK_FALSE;
- 
-   if (with_gpu_emulation) {
-     if (!supported_features.independentBlend) {
-@@ -117,11 +123,17 @@ std::unique_ptr<VulkanDevice> VulkanDevice::CreateIfSupported(
-       return nullptr;
-     }
-     if (!supported_features.vertexPipelineStoresAndAtomics) {
-+      if (REXCVAR_GET(vulkan_require_vertex_pipeline_stores_and_atomics)) {
-+        REXLOG_WARN(
-+            "Vulkan device '{}' doesn't support vertexPipelineStoresAndAtomics, which "
-+            "is required for Vulkan GPU emulation parity",
-+            properties.deviceName);
-+        return nullptr;
-+      }
-       REXLOG_WARN(
--          "Vulkan device '{}' doesn't support vertexPipelineStoresAndAtomics, which "
--          "is required for Vulkan GPU emulation parity",
-+          "Vulkan device '{}' doesn't support vertexPipelineStoresAndAtomics: memory exports "
-+          "from vertex shaders are not emulated",
-           properties.deviceName);
--      return nullptr;
-     }
-     if (REXCVAR_GET(vulkan_require_geometry_shader) && !supported_features.geometryShader) {
-       REXLOG_WARN(
 diff --git a/src/ui/vulkan/vulkan_instance.cpp b/src/ui/vulkan/vulkan_instance.cpp
 index 914b311..0c76c51 100644
 --- a/src/ui/vulkan/vulkan_instance.cpp
@@ -5960,12 +5692,6 @@ index f102b56..3030ad5 100644
  target_include_directories(imgui PUBLIC
      $<BUILD_INTERFACE:${IMGUI_DIR}>
      $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-diff --git a/thirdparty/FFmpeg b/thirdparty/FFmpeg
---- a/thirdparty/FFmpeg
-+++ b/thirdparty/FFmpeg
-@@ -1 +1 @@
--Subproject commit 0604b464c7cb4ebc94940cf1f324a3b26b87717c
-+Subproject commit 0604b464c7cb4ebc94940cf1f324a3b26b87717c-dirty
 diff --git a/thirdparty/disruptorplus/include/disruptorplus/blocking_wait_strategy.hpp b/thirdparty/disruptorplus/include/disruptorplus/blocking_wait_strategy.hpp
 index 32d427d..23fd3e1 100644
 --- a/thirdparty/disruptorplus/include/disruptorplus/blocking_wait_strategy.hpp
@@ -5998,6 +5724,182 @@ index 32d427d..23fd3e1 100644
              }
              return result;
          }
+diff --git a/thirdparty/libmspack b/thirdparty/libmspack
+--- a/thirdparty/libmspack
++++ b/thirdparty/libmspack
+@@ -1 +1 @@
+-Subproject commit 305907723a4e7ab2018e58040059ffb5e77db837
++Subproject commit 305907723a4e7ab2018e58040059ffb5e77db837-dirty
+diff --git a/include/rex/input/pad_remap.h b/include/rex/input/pad_remap.h
+new file mode 100644
+index 0000000..2ef7571
+--- /dev/null
++++ b/include/rex/input/pad_remap.h
+@@ -0,0 +1,26 @@
++/**
++ * @file        input/pad_remap.h
++ * @brief       Remapping of real controllers' buttons and triggers (title settings).
++ */
++#pragma once
++
++#include <array>
++#include <cstdint>
++
++#include <rex/input/input.h>
++
++namespace rex::input {
++
++// The remappable controls of a pad, in this order.
++enum PadControl : uint8_t {
++  kPadA, kPadB, kPadX, kPadY, kPadLB, kPadRB, kPadL3, kPadR3, kPadBack, kPadStart,
++  kPadDUp, kPadDDown, kPadDLeft, kPadDRight, kPadLT, kPadRT, kPadControlCount
++};
++
++// map[physical] = what the game sees; identity = no remap. Any thread.
++void SetPadRemap(const std::array<uint8_t, kPadControlCount>& map);
++
++// Applies the remap to one real pad's state (InputSystem, synthetic devices excluded).
++void ApplyPadRemap(X_INPUT_STATE& state);
++
++}  // namespace rex::input
+diff --git a/include/rex/ui/surface_android.h b/include/rex/ui/surface_android.h
+new file mode 100644
+index 0000000..a721b58
+--- /dev/null
++++ b/include/rex/ui/surface_android.h
+@@ -0,0 +1,31 @@
++#pragma once
++/**
++ * @file        rex/ui/surface_android.h
++ * @brief       Android ANativeWindow surface (from SDL3's Android window)
++ *
++ * @license     BSD 3-Clause License
++ *              See LICENSE file in the project root for full license text.
++ */
++
++#include <rex/ui/surface.h>
++
++struct ANativeWindow;
++
++namespace rex {
++namespace ui {
++
++class AndroidNativeWindowSurface final : public Surface {
++ public:
++  explicit AndroidNativeWindowSurface(ANativeWindow* window) : window_(window) {}
++  TypeIndex GetType() const override { return kTypeIndex_AndroidNativeWindow; }
++  ANativeWindow* window() const { return window_; }
++
++ protected:
++  bool GetSizeImpl(uint32_t& width_out, uint32_t& height_out) const override;
++
++ private:
++  ANativeWindow* window_;
++};
++
++}  // namespace ui
++}  // namespace rex
+diff --git a/src/input/pad_remap.cpp b/src/input/pad_remap.cpp
+new file mode 100644
+index 0000000..3b0e869
+--- /dev/null
++++ b/src/input/pad_remap.cpp
+@@ -0,0 +1,61 @@
++/**
++ * @file        input/pad_remap.cpp
++ * @brief       Remapping of real controllers' buttons and triggers.
++ */
++#include <rex/input/pad_remap.h>
++
++#include <algorithm>
++#include <atomic>
++#include <mutex>
++
++namespace rex::input {
++namespace {
++std::mutex g_mutex;
++std::array<uint8_t, kPadControlCount> g_map = {};
++std::atomic<bool> g_active{false};
++
++constexpr uint16_t kBits[] = {X_INPUT_GAMEPAD_A, X_INPUT_GAMEPAD_B, X_INPUT_GAMEPAD_X, X_INPUT_GAMEPAD_Y,
++                              X_INPUT_GAMEPAD_LEFT_SHOULDER, X_INPUT_GAMEPAD_RIGHT_SHOULDER,
++                              X_INPUT_GAMEPAD_LEFT_THUMB, X_INPUT_GAMEPAD_RIGHT_THUMB, X_INPUT_GAMEPAD_BACK,
++                              X_INPUT_GAMEPAD_START, X_INPUT_GAMEPAD_DPAD_UP, X_INPUT_GAMEPAD_DPAD_DOWN,
++                              X_INPUT_GAMEPAD_DPAD_LEFT, X_INPUT_GAMEPAD_DPAD_RIGHT};
++}  // namespace
++
++void SetPadRemap(const std::array<uint8_t, kPadControlCount>& map) {
++  std::lock_guard lock(g_mutex);
++  g_map = map;
++  bool identity = true;
++  for (int i = 0; i < kPadControlCount; ++i)
++    if (map[i] != i) identity = false;
++  g_active = !identity;
++}
++
++void ApplyPadRemap(X_INPUT_STATE& state) {
++  if (!g_active.load(std::memory_order_relaxed)) return;
++  std::array<uint8_t, kPadControlCount> map;
++  {
++    std::lock_guard lock(g_mutex);
++    map = g_map;
++  }
++  X_INPUT_GAMEPAD& in = state.gamepad;
++  uint8_t value[kPadControlCount] = {};
++  for (int i = 0; i < kPadDRight + 1; ++i) value[i] = (in.buttons & kBits[i]) ? 0xFF : 0;
++  value[kPadLT] = in.left_trigger;
++  value[kPadRT] = in.right_trigger;
++  uint16_t buttons = in.buttons;  // the guide button is not remappable
++  for (uint16_t bit : kBits) buttons &= uint16_t(~bit);
++  uint8_t lt = 0, rt = 0;
++  for (int i = 0; i < kPadControlCount; ++i) {
++    const uint8_t v = value[i];
++    if (!v) continue;
++    const uint8_t to = map[i] < kPadControlCount ? map[i] : uint8_t(i);
++    if (to == kPadLT) lt = std::max(lt, v);
++    else if (to == kPadRT) rt = std::max(rt, v);
++    else if (v > 0x40) buttons |= kBits[to];  // a trigger as a button: past a third of its travel
++  }
++  in.buttons = buttons;
++  in.left_trigger = lt;
++  in.right_trigger = rt;
++}
++
++}  // namespace rex::input
+diff --git a/src/ui/surface_android.cpp b/src/ui/surface_android.cpp
+new file mode 100644
+index 0000000..913511e
+--- /dev/null
++++ b/src/ui/surface_android.cpp
+@@ -0,0 +1,28 @@
++/**
++ * @file        rex/ui/surface_android.cpp
++ * @brief       Android ANativeWindow surface
++ *
++ * @license     BSD 3-Clause License
++ *              See LICENSE file in the project root for full license text.
++ */
++
++#include <rex/ui/surface_android.h>
++
++#include <android/native_window.h>
++
++namespace rex {
++namespace ui {
++
++bool AndroidNativeWindowSurface::GetSizeImpl(uint32_t& width_out, uint32_t& height_out) const {
++  int width = ANativeWindow_getWidth(window_);
++  int height = ANativeWindow_getHeight(window_);
++  if (width <= 0 || height <= 0) {
++    return false;
++  }
++  width_out = uint32_t(width);
++  height_out = uint32_t(height);
++  return true;
++}
++
++}  // namespace ui
++}  // namespace rex
 diff --git a/thirdparty/imgui_rex_config.h b/thirdparty/imgui_rex_config.h
 new file mode 100644
 index 0000000..0fdc5e9
@@ -6022,9 +5924,3 @@ index 0000000..b961317
 +#include "imgui_rex_config.h"
 +
 +thread_local ImGuiContext* RexImGuiContextTLS = nullptr;
-diff --git a/thirdparty/sdl3 b/thirdparty/sdl3
---- a/thirdparty/sdl3
-+++ b/thirdparty/sdl3
-@@ -1 +1 @@
--Subproject commit 8bf3b7215ad9fc3deb583c6a3a37c6c67f2e24e4
-+Subproject commit 8bf3b7215ad9fc3deb583c6a3a37c6c67f2e24e4-dirty
