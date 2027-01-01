@@ -111,16 +111,17 @@ const Action kActions[] = {
     {kVehicle, "cinematic", "Cinematic Camera", O::kB, "R"},
     {kVehicle, "next_weapon", "Next Vehicle Weapon", O::kVehicleWeaponNext, "WheelUp"},
     {kVehicle, "special", "Special Ability", O::kBothSticks, "CapsLock"},
-    // Bicycle: on the pad A pedals (tap = sprint, hold = steady) and LT/RT brake; the PC game
-    // pedals with W, brakes with S (LT) and CapsLock toggles fast pedalling (A taps). W/S are not
-    // the left stick here: leaning is Shift/Ctrl.
+    // Bicycle: on the pad A pedals (tap = sprint, hold = steady) and LT brakes; the PC game pedals
+    // with W, brakes with S (LT), handbrakes with Q (RB), bunny-hops with Space (RB) and toggles
+    // fast pedalling with CapsLock (A taps). W/S are not the left stick here: leaning is Shift/Ctrl.
     {kBicycle, "pedal", "Pedal", O::kBicyclePedal, "W"},
     {kBicycle, "brake", "Brake", O::kLT, "S"},
     {kBicycle, "steer_left", "Steer Left", O::kLSLeft, "A"},
     {kBicycle, "steer_right", "Steer Right", O::kLSRight, "D"},
     {kBicycle, "lean_forward", "Lean Forward", O::kLSUp, "Shift"},
     {kBicycle, "lean_back", "Lean Back", O::kLSDown, "Control"},
-    {kBicycle, "handbrake", "Handbrake / Bunny Hop", O::kRB, "Space"},
+    {kBicycle, "handbrake", "Handbrake", O::kRB, "Q"},
+    {kBicycle, "bunny_hop", "Bunny Hop", O::kRB, "Space"},
     {kBicycle, "sprint", "Fast Pedalling Toggle", O::kBicycleSprintToggle, "CapsLock"},
     {kBicycle, "exit", "Exit Vehicle", O::kY, "F"},
     {kBicycle, "cinematic", "Cinematic Camera", O::kB, "R"},
