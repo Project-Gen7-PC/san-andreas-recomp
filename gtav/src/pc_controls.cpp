@@ -223,20 +223,17 @@ std::chrono::steady_clock::time_point g_next_check{};
 InputContext g_context = InputContext::kOnFoot;
 
 InputContext Classify(PPCContext& ctx, uint8_t* base, uint32_t ped) {
-  // Bikes first: in this build IS_PED_IN_ANY_VEHICLE is false for a bicycle, so a rider fell
-  // through to the on-foot table (W/S were lean, Shift was the pedal). IS_PED_ON_ANY_BIKE covers
-  // motorbikes and bicycles; the model tells them apart.
-  if (Call(ctx, base, sub_82D0C7A0, {ped}) & 0xFF) {
-    const uint32_t vehicle = Call(ctx, base, sub_82D0C510, {ped, 0});
-    const uint32_t model = vehicle ? Call(ctx, base, sub_82CB2690, {vehicle}) : 0;
-    if (model && (Call(ctx, base, sub_82D32000, {model}) & 0xFF)) return InputContext::kBicycle;
-    return InputContext::kBike;
-  }
   if (Call(ctx, base, sub_82D0BF30, {ped, 0}) & 0xFF) {
     if (Call(ctx, base, sub_82D0C8E0, {ped}) & 0xFF) return InputContext::kAircraft;
     if (Call(ctx, base, sub_82D0C8A0, {ped}) & 0xFF) return InputContext::kAircraft;
     if (Call(ctx, base, sub_82D0C860, {ped}) & 0xFF) return InputContext::kSub;
     if (Call(ctx, base, sub_82D0C820, {ped}) & 0xFF) return InputContext::kBoat;
+    if (Call(ctx, base, sub_82D0C7A0, {ped}) & 0xFF) {
+      const uint32_t vehicle = Call(ctx, base, sub_82D0C510, {ped, 0});
+      const uint32_t model = vehicle ? Call(ctx, base, sub_82CB2690, {vehicle}) : 0;
+      return model && (Call(ctx, base, sub_82D32000, {model}) & 0xFF) ? InputContext::kBicycle
+                                                                      : InputContext::kBike;
+    }
     return InputContext::kCar;
   }
   // GET_PED_PARACHUTE_STATE: -1 none, 0 free fall, 1 deploying, 2 gliding, 3 landing.

@@ -639,32 +639,6 @@ class PcInputDriver final : public InputDriver,
     if (pressed_now(O::kAircraftWeaponNext)) pulse_until_[int(O::kDLeft)] = now + std::chrono::milliseconds(80);
     if (pressed_now(O::kScrollUp)) rs_pulse_y_ += INT16_MAX;
     if (pressed_now(O::kScrollDown)) rs_pulse_y_ -= INT16_MAX;
-
-    // Bicycle: the pad pedals with A (hold = steady, taps = sprint) and the PC game pedals with W,
-    // toggling fast pedalling with CapsLock. A tap of CapsLock toggles the mode; while it is on and
-    // W is held, A is pressed and released ~6 times a second (the pad's sprint taps); otherwise
-    // W holds A down (steady). Leaving the bicycle clears the toggle.
-    const bool sprint_toggle = pressed_now(O::kBicycleSprintToggle);
-    if (context != InputContext::kBicycle) {
-      bicycle_sprint_ = false;
-    } else {
-      if (sprint_toggle) bicycle_sprint_ = !bicycle_sprint_;
-      const bool pedal = out[int(O::kBicyclePedal)];
-      out[int(O::kBicyclePedal)] = false;  // the pad output is kA, not an action of its own
-      if (pedal) {
-        if (!bicycle_sprint_) {
-          out[int(O::kA)] = true;
-        } else {
-          constexpr auto kTap = std::chrono::milliseconds(80);
-          if (bicycle_tap_start_ == decltype(bicycle_tap_start_){}) bicycle_tap_start_ = now;
-          // A square wave: down for kTap, up for kTap (a fresh press every 160 ms).
-          const auto phase = (now - bicycle_tap_start_) % (kTap * 2);
-          out[int(O::kA)] = phase < kTap;
-        }
-      } else {
-        bicycle_tap_start_ = {};
-      }
-    }
     for (int k = 0; k < 3; ++k)
       if (pressed_now(O(int(O::kSwitchMichael) + k)) && switch_start_ == decltype(switch_start_){}) {
         switch_target_ = k;
@@ -817,11 +791,6 @@ class PcInputDriver final : public InputDriver,
   std::chrono::steady_clock::time_point switch_start_{};
   int switch_target_ = 0;
   int32_t switch_stick_x_ = 0, switch_stick_y_ = 0;
-
-  // Bicycle pedalling: CapsLock toggles fast pedalling (A taps while W is held); otherwise W holds
-  // A down (steady). Cleared when leaving the bicycle.
-  bool bicycle_sprint_ = false;
-  std::chrono::steady_clock::time_point bicycle_tap_start_{};
 
   float mouse_dx_ = 0.0f;
   float mouse_dy_ = 0.0f;
